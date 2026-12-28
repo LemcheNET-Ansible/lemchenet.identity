@@ -1,0 +1,36 @@
+---
+filter_ldif_entries:
+  - - dc=example,dc=com
+    - objectClass: [dcObject, organization]
+      dc: [example]
+      o: [example.com]
+      description:
+        # LDIF folds a line after 76 characters. This one needs more than one fold.
+        - >-
+          This text is so long that LDIF has to break it up over several lines, and every one of them has to
+          come back without a missing or an extra character. That is why it goes on for a little longer
+          than one would write by hand.
+  - - ou=people,dc=example,dc=com
+    - objectClass: [organizationalUnit]
+      ou: [people]
+  - - cn=Søren Ærø,ou=people,dc=example,dc=com
+    - objectClass: [inetOrgPerson]
+      cn: [Søren Ærø]
+      sn: [Ærø]
+      description: [": starts with a colon", "ends with a space ", "has\ntwo lines"]
+      employeeNumber: ["0042"]
+      userPassword: ["{SSHA}notARealHash"]
+      telephoneNumber: ["+45 00 00 00 00"]
+      # The first bytes of a JPEG, which are not text.
+      jpegPhoto:
+        - base64: /9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgw=
+
+filter_ldif_attributes: >-
+  {%- set pairs = [] -%}
+  {%- for entry in filter_ldif_entries -%}
+  {%- set number = loop.index0 -%}
+  {%- for name in entry[1] -%}
+  {%- set _ = pairs.append([number, name]) -%}
+  {%- endfor -%}
+  {%- endfor -%}
+  {{ pairs }}

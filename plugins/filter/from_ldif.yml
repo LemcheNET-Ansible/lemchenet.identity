@@ -1,0 +1,38 @@
+---
+DOCUMENTATION:
+  name: from_ldif
+  short_description: Turn LDIF into a list of directory entries
+  version_added: 0.1.0
+  author: Valdemar Lemche (@atterdag)
+  description:
+    - Reads entries from LDIF, the text format of LDAP directories described in RFC 2849.
+    - Reads entries only. It fails on changes, which have a line C(changetype), and on values that
+      point to a file or URL.
+    - Error messages give the line number, never the content.
+  options:
+    _input:
+      description: The LDIF.
+      type: str
+      required: true
+  seealso:
+    - plugin: lemchenet.identity.to_ldif
+      plugin_type: filter
+EXAMPLES: |
+  - name: Export the directory
+    ansible.builtin.command: slapcat
+    register: export
+    changed_when: false
+    no_log: true
+
+  - name: Show the DN of every entry
+    ansible.builtin.debug:
+      msg: "{{ export.stdout | lemchenet.identity.from_ldif | map('first') }}"
+RETURN:
+  _value:
+    description:
+      - Each entry is a list of two items, the DN and a dictionary of attributes. Each attribute has a
+        list of values.
+      - A value is a string. One that is not UTF-8, such as a photo, is a dictionary with the key
+        C(base64).
+    type: list
+    elements: list
