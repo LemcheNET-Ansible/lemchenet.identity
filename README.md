@@ -25,6 +25,26 @@ ansible-galaxy collection install -r requirements.yml
 
 ## Content
 
+| Role | What it does |
+| :-- | :-- |
+| `openssl_root_ca_install` | Creates a root certificate authority: a key, a certificate and a revocation list. It never replaces an existing key or certificate |
+
+`ansible-doc -t role lemchenet.identity.openssl_root_ca_install` describes the variables.
+
+```yaml
+- name: Create a root CA
+  hosts: ca
+  tasks:
+    - name: Create the root CA
+      ansible.builtin.include_role:
+        name: lemchenet.identity.openssl_root_ca_install
+      vars:
+        openssl_root_ca_install_common_name: Example Root CA
+        openssl_root_ca_install_password: "{{ my_secret_ca_password }}"
+```
+
+Back up the folder `/etc/ssl/root-ca` and the password. Without them the CA is lost.
+
 | Filter | What it does |
 | :-- | :-- |
 | `to_ldif` | Turns a list of directory entries into LDIF, the text format of LDAP directories |
@@ -55,7 +75,9 @@ Nothing is released yet.
 
 Tested on 28 December 2026: `make test` with ansible-core 2.22.1 and the oldest supported version,
 2.20, and `make integration`, which loads the output of `to_ldif` into OpenLDAP in an Ubuntu 24.04
-container, exports it again, and compares it with `from_ldif`.
+container, exports it again, and compares it with `from_ldif`. For `openssl_root_ca_install` it lets
+OpenSSL check the CA and a revoked certificate, and checks that a wrong password, a missing key or
+another name leave the files as they are. No real CA has used the role yet.
 
 Not supported: LDIF that describes changes (`changetype`), and values that point to a file or URL.
 

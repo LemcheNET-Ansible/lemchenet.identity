@@ -1,0 +1,31 @@
+---
+- name: Apply the role with {{ case.name }}
+  vars:
+    openssl_root_ca_install_password: "{{ case.password | default(role_root_ca_password) }}"
+    openssl_root_ca_install_key_size: "{{ case.key_size | default(4096) }}"
+    openssl_root_ca_install_common_name: "{{ case.common_name | default('Example Root CA') }}"
+  block:
+    - name: Forget the last result
+      ansible.builtin.set_fact:
+        role_root_ca_failure: ""
+
+    - name: Apply the role
+      ansible.builtin.include_role:
+        name: lemchenet.identity.openssl_root_ca_install
+  rescue:
+    - name: Remember why it failed
+      ansible.builtin.set_fact:
+        role_root_ca_failure: "{{ ansible_failed_result.msg | default('no message', true) }}"
+
+- name: Read the checksums
+  ansible.builtin.include_tasks: checksums.yml
+
+- name: Check the result
+  ansible.builtin.assert:
+    that:
+      - (role_root_ca_failure != '') == case.fails
+      - case.message | default('') in role_root_ca_failure
+      - role_root_ca_wrong_password not in role_root_ca_failure
+      - role_root_ca_checksums[item] == role_root_ca_first[item]
+    quiet: true
+  loop: "{{ case.files | default(['private/ca.key', 'ca.crt', 'ca.crl']) }}"

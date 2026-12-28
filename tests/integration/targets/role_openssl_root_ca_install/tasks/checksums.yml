@@ -1,0 +1,13 @@
+---
+- name: Read the checksum of each file
+  ansible.builtin.stat:
+    path: "{{ role_root_ca_dir }}/{{ item }}"
+    checksum_algorithm: sha256
+  register: role_root_ca_stat
+  loop: [private/ca.key, ca.crt, ca.crl]
+
+- name: Put them in a dictionary
+  ansible.builtin.set_fact:
+    role_root_ca_checksums: >-
+      {{ dict(role_root_ca_stat.results | map(attribute='item')
+              | zip(role_root_ca_stat.results | map(attribute='stat.checksum', default='missing'))) }}

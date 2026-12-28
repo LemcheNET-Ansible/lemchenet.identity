@@ -1,0 +1,184 @@
+---
+- name: Create the root certificate authority
+  become: true
+  vars:
+    openssl_root_ca_install_full_subject: "{{ openssl_root_ca_install_subject + [{'commonName': openssl_root_ca_install_common_name}] }}"
+    openssl_root_ca_install_key: "{{ openssl_root_ca_install_directory }}/private/ca.key"
+    openssl_root_ca_install_certificate: "{{ openssl_root_ca_install_directory }}/ca.crt"
+    openssl_root_ca_install_crl: "{{ openssl_root_ca_install_directory }}/ca.crl"
+  block:
+    - name: Check that there is a password
+      ansible.builtin.assert:
+        that: openssl_root_ca_install_password | length > 0
+        fail_msg: openssl_root_ca_install_password is empty, and the key must be encrypted.
+        quiet: true
+      no_log: true
+
+    - name: Install the packages
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - python3-cryptography
+        cache_valid_time: 3600
+        update_cache: true
+
+    - name: Create the folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - path: "{{ openssl_root_ca_install_directory }}"
+          mode: "0755"
+        - path: "{{ openssl_root_ca_install_directory }}/private"
+          mode: "0700"
+      loop_control:
+        label: "{{ item.path }}"
+
+    - name: Look for an existing key
+      ansible.builtin.stat:
+        path: "{{ openssl_root_ca_install_key }}"
+      register: openssl_root_ca_install_old_key
+
+    - name: Look for an existing certificate
+      ansible.builtin.stat:
+        path: "{{ openssl_root_ca_install_certificate }}"
+      register: openssl_root_ca_install_old_certificate
+
+    # A new key would make a new CA that looks like the old one.
+    - name: Stop if the key of an existing certificate is gone
+      ansible.builtin.assert:
+        that: openssl_root_ca_install_old_key.stat.exists or not openssl_root_ca_install_old_certificate.stat.exists
+        fail_msg: >-
+          {{ openssl_root_ca_install_certificate }} exists, but its key {{ openssl_root_ca_install_key }} does not.
+          Put the key back, or move the certificate away to start a new CA.
+        quiet: true
+
+    # no_log hides the reason of a failure, so the next task shows it. The module keeps the password out of it.
+    - name: Create the key, or check the password of the existing one
+      community.crypto.openssl_privatekey:
+        path: "{{ openssl_root_ca_install_key }}"
+        passphrase: "{{ openssl_root_ca_install_password }}"
+        cipher: auto
+        type: RSA
+        size: "{{ openssl_root_ca_install_key_size }}"
+        format: pkcs8
+        format_mismatch: convert
+        regenerate: fail
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      register: openssl_root_ca_install_key_result
+      failed_when: false
+
+    - name: Stop if the key cannot be used
+      ansible.builtin.assert:
+        that: openssl_root_ca_install_key_result.msg is not defined
+        fail_msg: >-
+          The key {{ openssl_root_ca_install_key }} was not changed. Check openssl_root_ca_install_password and
+          openssl_root_ca_install_key_size. The module said: {{ openssl_root_ca_install_key_result.msg | default('') }}
+        quiet: true
+
+    # In check mode there is no key yet on the first run, and nothing after this can be predicted.
+    - name: Look for the key again
+      ansible.builtin.stat:
+        path: "{{ openssl_root_ca_install_key }}"
+      register: openssl_root_ca_install_new_key
+
+    - name: Create the certificate and the revocation list
+      when: openssl_root_ca_install_new_key.stat.exists
+      block:
+        - name: Describe the certificate
+          community.crypto.openssl_csr_pipe:
+            privatekey_path: "{{ openssl_root_ca_install_key }}"
+            privatekey_passphrase: "{{ openssl_root_ca_install_password }}"
+            subject_ordered: "{{ openssl_root_ca_install_full_subject }}"
+            use_common_name_for_san: false
+            basic_constraints: ["CA:TRUE"]
+            basic_constraints_critical: true
+            key_usage: [keyCertSign, cRLSign]
+            key_usage_critical: true
+            create_subject_key_identifier: true
+          no_log: true
+          register: openssl_root_ca_install_request
+          changed_when: false
+          check_mode: false
+
+        - name: Compare the existing certificate with the variables
+          community.crypto.x509_certificate:
+            path: "{{ openssl_root_ca_install_certificate }}"
+            provider: selfsigned
+            csr_content: "{{ openssl_root_ca_install_request.csr }}"
+            privatekey_path: "{{ openssl_root_ca_install_key }}"
+            privatekey_passphrase: "{{ openssl_root_ca_install_password }}"
+          no_log: true
+          register: openssl_root_ca_install_comparison
+          check_mode: true
+          when: openssl_root_ca_install_old_certificate.stat.exists
+
+        - name: Stop if the existing certificate would be replaced
+          ansible.builtin.assert:
+            that: openssl_root_ca_install_comparison is not changed
+            fail_msg: >-
+              {{ openssl_root_ca_install_certificate }} does not match its key, or the variables for its subject.
+              Correct them, or move the certificate away to make a new one, which every client has to trust again.
+            quiet: true
+
+        - name: Create the certificate
+          community.crypto.x509_certificate:
+            path: "{{ openssl_root_ca_install_certificate }}"
+            provider: selfsigned
+            csr_content: "{{ openssl_root_ca_install_request.csr }}"
+            privatekey_path: "{{ openssl_root_ca_install_key }}"
+            privatekey_passphrase: "{{ openssl_root_ca_install_password }}"
+            selfsigned_not_after: "{{ openssl_root_ca_install_not_after }}"
+            return_content: true
+            owner: root
+            group: root
+            mode: "0644"
+          no_log: true
+          register: openssl_root_ca_install_certificate_result
+
+        - name: Trust the CA on this host
+          ansible.builtin.copy:
+            content: "{{ openssl_root_ca_install_certificate_result.certificate }}"
+            dest: "/usr/local/share/ca-certificates/{{ openssl_root_ca_install_common_name | regex_replace('[^A-Za-z0-9.-]', '_') }}.crt"
+            owner: root
+            group: root
+            mode: "0644"
+          when: openssl_root_ca_install_trust
+          notify: Update the trusted certificates with the root CA
+
+        - name: Look for an existing revocation list
+          ansible.builtin.stat:
+            path: "{{ openssl_root_ca_install_crl }}"
+          register: openssl_root_ca_install_old_crl
+
+        - name: Read when the revocation list expires
+          community.crypto.x509_crl_info:
+            path: "{{ openssl_root_ca_install_crl }}"
+            list_revoked_certificates: false
+          register: openssl_root_ca_install_crl_info
+          when: openssl_root_ca_install_old_crl.stat.exists
+
+        - name: Create or renew the revocation list
+          community.crypto.x509_crl:
+            path: "{{ openssl_root_ca_install_crl }}"
+            privatekey_path: "{{ openssl_root_ca_install_key }}"
+            privatekey_passphrase: "{{ openssl_root_ca_install_password }}"
+            issuer_ordered: "{{ openssl_root_ca_install_full_subject }}"
+            last_update: +0s
+            next_update: "+{{ openssl_root_ca_install_crl_days }}d"
+            ignore_timestamps: true
+            force: >-
+              {{ openssl_root_ca_install_old_crl.stat.exists
+                 and openssl_root_ca_install_crl_info.next_update | default('', true)
+                   < '%Y%m%d%H%M%SZ' | strftime(now().timestamp() + openssl_root_ca_install_crl_renew_days * 86400, utc=true) }}
+            revoked_certificates: "{{ openssl_root_ca_install_revoked_certificates }}"
+            owner: root
+            group: root
+            mode: "0644"
+          no_log: true

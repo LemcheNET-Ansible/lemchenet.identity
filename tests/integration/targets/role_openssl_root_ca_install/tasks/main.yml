@@ -1,0 +1,237 @@
+---
+# openssl is the judge of what the role creates.
+- name: Install what check mode and the test need
+  ansible.builtin.apt:
+    name: [ca-certificates, openssl, python3-cryptography]
+    update_cache: true
+
+- name: Create the folder that check mode cannot create
+  ansible.builtin.file:
+    path: "{{ role_root_ca_dir }}/private"
+    state: directory
+    mode: "0755"
+
+- name: Apply the role in check mode
+  ansible.builtin.include_role:
+    name: lemchenet.identity.openssl_root_ca_install
+    apply:
+      check_mode: true
+
+- name: Look for files that check mode created
+  ansible.builtin.find:
+    paths: "{{ role_root_ca_dir }}"
+    recurse: true
+  register: role_root_ca_check
+
+- name: Check that there are none
+  ansible.builtin.assert:
+    that: role_root_ca_check.matched == 0
+
+- name: Create the CA
+  ansible.builtin.include_role:
+    name: lemchenet.identity.openssl_root_ca_install
+
+- name: Trust the CA now
+  ansible.builtin.meta: flush_handlers
+
+- name: Read the CA with openssl
+  ansible.builtin.shell: |
+    set -euo pipefail
+    cd {{ role_root_ca_dir }}
+    stat -c '%a %U %n' private private/ca.key ca.crt ca.crl
+    head -1 private/ca.key
+    openssl x509 -in ca.crt -noout -subject -nameopt utf8,sep_comma_plus -ext basicConstraints,keyUsage
+    openssl x509 -in ca.crt -noout -text | grep 'Public-Key'
+    openssl x509 -in ca.crt -noout -checkend $((3649 * 86400))
+    openssl crl -in ca.crl -CAfile ca.crt -noout 2>&1
+    openssl verify ca.crt
+  args:
+    executable: /bin/bash
+  register: role_root_ca_facts
+  changed_when: false
+
+- name: Check the CA
+  ansible.builtin.assert:
+    that:
+      - "'700 root private' in facts"
+      - "'600 root private/ca.key' in facts"
+      - "'644 root ca.crt' in facts"
+      - "'644 root ca.crl' in facts"
+      - "'ENCRYPTED PRIVATE KEY' in facts"
+      - "'subject=C=XX,O=Example Ærø,CN=Example Root CA' in facts"
+      - "facts is search('Basic Constraints: critical\\s+CA:TRUE')"
+      - "facts is search('Key Usage: critical\\s+Certificate Sign, CRL Sign')"
+      - "'(4096 bit)' in facts"
+      - "'Certificate will not expire' in facts"
+      - "'verify OK' in facts"
+      # Without -CAfile, so this host trusts the CA.
+      - "'ca.crt: OK' in facts"
+  vars:
+    facts: "{{ role_root_ca_facts.stdout }}"
+
+- name: Read the checksums
+  ansible.builtin.include_tasks: checksums.yml
+
+- name: Remember them
+  ansible.builtin.set_fact:
+    role_root_ca_first: "{{ role_root_ca_checksums }}"
+
+- name: Check that a second run and every mistake leave the files alone
+  ansible.builtin.include_tasks: unchanged.yml
+  loop:
+    - name: a second run
+      fails: false
+    - name: a wrong password
+      fails: true
+      password: "{{ role_root_ca_wrong_password }}"
+      message: Check openssl_root_ca_install_password
+    - name: an empty password
+      fails: true
+      password: ""
+    - name: another key size
+      fails: true
+      key_size: 2048
+      message: Key has wrong type and/or size
+    - name: another common name
+      fails: true
+      common_name: Another Root CA
+      message: does not match its key
+  loop_control:
+    loop_var: case
+    label: "{{ case.name }}"
+
+- name: Take the key away
+  ansible.builtin.command: mv {{ role_root_ca_dir }}/private/ca.key /root/ca.key
+  changed_when: true
+
+- name: Check that the role does not make a new key for an old certificate
+  ansible.builtin.include_tasks: unchanged.yml
+  vars:
+    case:
+      name: a missing key
+      fails: true
+      message: Put the key back
+      files: [ca.crt, ca.crl]
+
+- name: Put the key back
+  ansible.builtin.command: mv /root/ca.key {{ role_root_ca_dir }}/private/ca.key
+  changed_when: true
+
+- name: Sign two certificates
+  ansible.builtin.shell: |
+    set -eu
+    cd /root
+    for name in good bad; do
+      openssl req -newkey rsa:2048 -nodes -keyout $name.key -subj "/CN=$name.example.com" -out $name.csr
+      openssl x509 -req -in $name.csr -CA ca/ca.crt -CAkey ca/private/ca.key -passin env:PASSWORD -days 30 -out $name.crt
+    done
+  args:
+    creates: /root/bad.crt
+  environment:
+    PASSWORD: "{{ role_root_ca_password }}"
+
+- name: Revoke one of them
+  ansible.builtin.include_role:
+    name: lemchenet.identity.openssl_root_ca_install
+  vars:
+    openssl_root_ca_install_revoked_certificates:
+      - path: /root/bad.crt
+        revocation_date: "20260101000000Z"
+        reason: superseded
+
+- name: Verify both with the revocation list
+  ansible.builtin.command: openssl verify -crl_check -CAfile /root/ca/ca.crt -CRLfile /root/ca/ca.crl /root/{{ item }}.crt
+  register: role_root_ca_verify
+  changed_when: false
+  failed_when: false
+  loop: [good, bad]
+
+- name: Check that only the revoked one is refused
+  ansible.builtin.assert:
+    that:
+      - role_root_ca_verify.results[0].rc == 0
+      - role_root_ca_verify.results[1].rc != 0
+      - "'certificate revoked' in role_root_ca_verify.results[1].stderr"
+
+- name: Read the checksums again
+  ansible.builtin.include_tasks: checksums.yml
+
+- name: Remember the revocation list
+  ansible.builtin.set_fact:
+    role_root_ca_crl: "{{ role_root_ca_checksums['ca.crl'] }}"
+
+- name: Run the role when the revocation list is about to expire
+  ansible.builtin.include_role:
+    name: lemchenet.identity.openssl_root_ca_install
+  vars:
+    openssl_root_ca_install_crl_renew_days: 31
+    openssl_root_ca_install_crl_days: 60
+    openssl_root_ca_install_revoked_certificates:
+      - path: /root/bad.crt
+        revocation_date: "20260101000000Z"
+        reason: superseded
+
+- name: Read the checksums again
+  ansible.builtin.include_tasks: checksums.yml
+
+- name: Read the new expiry date
+  ansible.builtin.shell: |
+    set -euo pipefail
+    date -d "$(openssl crl -in /root/ca/ca.crl -noout -nextupdate | cut -d= -f2)" +%s
+  args:
+    executable: /bin/bash
+  register: role_root_ca_expiry
+  changed_when: false
+
+- name: Check that the revocation list is new, and the key and certificate are not
+  ansible.builtin.assert:
+    that:
+      - role_root_ca_checksums['ca.crl'] != role_root_ca_crl
+      - role_root_ca_expiry.stdout | int > now().timestamp() + 59 * 86400
+      - role_root_ca_checksums['ca.crt'] == role_root_ca_first['ca.crt']
+      - role_root_ca_checksums['private/ca.key'] == role_root_ca_first['private/ca.key']
+
+- name: Create an old key with weak protection of the password
+  ansible.builtin.shell: |
+    set -eu
+    mkdir -p /root/old/private
+    openssl genrsa -traditional -aes128 -passout env:PASSWORD -out /root/old/private/ca.key 2048
+    head -1 /root/old/private/ca.key
+    openssl rsa -in /root/old/private/ca.key -passin env:PASSWORD -noout -modulus
+  args:
+    creates: /root/old/private/ca.key
+  environment:
+    PASSWORD: "{{ role_root_ca_password }}"
+  register: role_root_ca_old
+
+- name: Use it for a CA that this host does not trust
+  ansible.builtin.include_role:
+    name: lemchenet.identity.openssl_root_ca_install
+  vars:
+    openssl_root_ca_install_directory: /root/old
+    openssl_root_ca_install_common_name: Example Old CA
+    openssl_root_ca_install_key_size: 2048
+    openssl_root_ca_install_trust: false
+
+- name: Read the key
+  ansible.builtin.shell: |
+    set -eu
+    head -1 /root/old/private/ca.key
+    openssl rsa -in /root/old/private/ca.key -passin env:PASSWORD -noout -modulus
+  environment:
+    PASSWORD: "{{ role_root_ca_password }}"
+  register: role_root_ca_converted
+  changed_when: false
+
+- name: Look for the CA among the trusted certificates
+  ansible.builtin.stat:
+    path: /usr/local/share/ca-certificates/Example_Old_CA.crt
+  register: role_root_ca_trusted
+
+- name: Check that the format changed, the key did not, and the CA is not trusted
+  ansible.builtin.assert:
+    that:
+      - role_root_ca_old.stdout_lines[0] is search('RSA PRIVATE KEY')
+      - role_root_ca_converted.stdout_lines[0] is search('ENCRYPTED PRIVATE KEY')
+      - role_root_ca_converted.stdout_lines[1] == role_root_ca_old.stdout_lines[1]
+      - not role_root_ca_trusted.stat.exists

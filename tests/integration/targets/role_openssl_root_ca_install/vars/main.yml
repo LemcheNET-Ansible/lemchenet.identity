@@ -1,0 +1,11 @@
+---
+role_root_ca_dir: /root/ca
+role_root_ca_password: "{{ lookup('ansible.builtin.password', '/dev/null', seed='right') }}"
+role_root_ca_wrong_password: "{{ lookup('ansible.builtin.password', '/dev/null', seed='wrong') }}"
+# What the role gets in every case below, unless the case says otherwise.
+openssl_root_ca_install_common_name: Example Root CA
+openssl_root_ca_install_password: "{{ role_root_ca_password }}"
+openssl_root_ca_install_directory: "{{ role_root_ca_dir }}"
+openssl_root_ca_install_subject:
+  - countryName: XX
+  - organizationName: Example Ærø
