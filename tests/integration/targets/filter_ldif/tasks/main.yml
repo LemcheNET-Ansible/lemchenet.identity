@@ -1,0 +1,63 @@
+---
+# OpenLDAP is the judge: it has to read what to_ldif writes, and from_ldif what OpenLDAP writes.
+- name: Install OpenLDAP
+  ansible.builtin.apt:
+    name: slapd
+    update_cache: true
+
+- name: Create a folder for a directory
+  ansible.builtin.file:
+    path: /root/ldif/db
+    state: directory
+    mode: "0700"
+
+- name: Configure the directory
+  ansible.builtin.copy:
+    content: |
+      include /etc/ldap/schema/core.schema
+      include /etc/ldap/schema/cosine.schema
+      include /etc/ldap/schema/inetorgperson.schema
+      modulepath /usr/lib/ldap
+      moduleload back_mdb
+      database mdb
+      suffix "dc=example,dc=com"
+      directory /root/ldif/db
+    dest: /root/ldif/slapd.conf
+    mode: "0600"
+
+- name: Write the entries as LDIF
+  ansible.builtin.copy:
+    content: "{{ filter_ldif_entries | lemchenet.identity.to_ldif }}"
+    dest: /root/ldif/in.ldif
+    mode: "0600"
+
+- name: Load them into OpenLDAP
+  ansible.builtin.command: slapadd -f /root/ldif/slapd.conf -l /root/ldif/in.ldif
+  args:
+    creates: /root/ldif/db/data.mdb
+
+- name: Export them from OpenLDAP
+  ansible.builtin.command: slapcat -f /root/ldif/slapd.conf
+  register: filter_ldif_export
+  changed_when: false
+
+- name: Read the export
+  ansible.builtin.set_fact:
+    filter_ldif_result: "{{ filter_ldif_export.stdout | lemchenet.identity.from_ldif }}"
+
+- name: Check the DNs
+  ansible.builtin.assert:
+    that: filter_ldif_result | map('first') | list == filter_ldif_entries | map('first') | list
+
+# OpenLDAP adds attributes of its own, such as entryUUID, so compare only ours.
+- name: Check every attribute
+  ansible.builtin.assert:
+    that: filter_ldif_result[item.0][1][item.1] == filter_ldif_entries[item.0][1][item.1]
+    quiet: true
+  loop: "{{ filter_ldif_attributes }}"
+  loop_control:
+    label: "{{ item.1 }} of entry {{ item.0 }}"
+
+- name: Check that the loop above was not empty
+  ansible.builtin.assert:
+    that: filter_ldif_attributes | length == 14

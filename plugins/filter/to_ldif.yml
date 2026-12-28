@@ -1,0 +1,46 @@
+---
+DOCUMENTATION:
+  name: to_ldif
+  short_description: Turn a list of directory entries into LDIF
+  version_added: 0.1.0
+  author: Valdemar Lemche (@atterdag)
+  description:
+    - Writes entries as LDIF, the text format of LDAP directories described in RFC 2849.
+    - Values that LDIF cannot hold as plain text are written in base64, and long lines are folded.
+    - Error messages name the entry and the attribute, never the value.
+  options:
+    _input:
+      description:
+        - Each entry is a list of two items, the DN and a dictionary of attributes.
+        - Each attribute has one value or a list of values. A value is a string, an integer or a boolean.
+          V(true) and V(false) become V(TRUE) and V(FALSE).
+        - A binary value, such as a photo, is a dictionary with only the key C(base64).
+        - An attribute with an empty list is left out, because an attribute without values does not
+          exist in a directory.
+      type: list
+      elements: list
+      required: true
+  seealso:
+    - plugin: lemchenet.identity.from_ldif
+      plugin_type: filter
+EXAMPLES: |
+  - name: Write an LDIF file
+    ansible.builtin.copy:
+      content: "{{ entries | lemchenet.identity.to_ldif }}"
+      dest: /root/people.ldif
+      mode: "0600"
+    vars:
+      entries:
+        - - ou=people,dc=example,dc=com
+          - objectClass: organizationalUnit
+            ou: people
+        - - cn=Jane Doe,ou=people,dc=example,dc=com
+          - objectClass: [inetOrgPerson]
+            cn: [Jane Doe]
+            sn: [Doe]
+            jpegPhoto:
+              - base64: "{{ lookup('ansible.builtin.file', 'jane.jpg.b64') }}"
+RETURN:
+  _value:
+    description: The entries as LDIF.
+    type: str

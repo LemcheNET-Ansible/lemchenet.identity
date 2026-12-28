@@ -8,7 +8,7 @@ authors:
 description: Roles and filters for directories, domains and certificate authorities
 license:
   - GPL-3.0-or-later
-tags: [linux]
+tags: [linux, ldap, ldif]
 dependencies: {}
 repository: https://github.com/LemcheNET-Ansible/lemchenet.identity
 issues: https://github.com/LemcheNET-Ansible/lemchenet.identity/issues
