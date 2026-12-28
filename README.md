@@ -16,7 +16,7 @@ Roles and filters for directories, domains and certificate authorities
 collections:
   - name: git+https://github.com/LemcheNET-Ansible/lemchenet.identity.git
     type: git
-    version: v0.0.0  # a release tag
+    version: v0.1.0  # a release tag
 ```
 
 ```bash
@@ -107,7 +107,7 @@ never contain a value.
 
 ## Status
 
-Nothing is released yet.
+Version 0.1.0 has everything in the tables above.
 
 Tested on 28 December 2026: `make test` with ansible-core 2.22.1 and the oldest supported version,
 2.20, and `make integration`, which loads the output of `to_ldif` into OpenLDAP in an Ubuntu 24.04

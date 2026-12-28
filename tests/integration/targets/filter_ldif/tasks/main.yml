@@ -4,6 +4,8 @@
   ansible.builtin.apt:
     name: slapd
     update_cache: true
+    # Do not start the server. The test only needs its tools, and the directory server needs port 389.
+    policy_rc_d: 101
 
 - name: Create a folder for a directory
   ansible.builtin.file:
