@@ -1,0 +1,34 @@
+---
+- name: Create the agreement with a partner
+  vars:
+    # By host and port and not by name, to find agreements that were made in another way.
+    directory_server_replication_configure_agreements: >-
+      {{ (directory_server_replication_configure_list.stdout | from_json)['items'] | map(attribute='attrs')
+         | selectattr('nsds5replicahost.0', 'equalto', directory_server_replication_configure_partner.host)
+         | selectattr('nsds5replicaport.0', 'equalto', directory_server_replication_configure_partner_port | string)
+         | map(attribute='cn.0') }}
+  block:
+    - name: List the agreements
+      ansible.builtin.command:
+        argv:
+          - dsconf
+          - -j
+          - "{{ directory_server_replication_configure_instance_name }}"
+          - repl-agmt
+          - list
+          - --suffix={{ directory_server_replication_configure_suffix }}
+      # The output has the encrypted password.
+      no_log: true
+      register: directory_server_replication_configure_list
+      changed_when: false
+
+    - name: Create the agreement
+      ansible.builtin.include_tasks: create.yml
+      when: directory_server_replication_configure_agreements | length == 0
+
+    - name: Remember the name of the agreement
+      ansible.builtin.set_fact:
+        directory_server_replication_configure_names: >-
+          {{ directory_server_replication_configure_names | default({})
+             | combine({directory_server_replication_configure_key:
+                         directory_server_replication_configure_agreements | first | default(directory_server_replication_configure_key)}) }}

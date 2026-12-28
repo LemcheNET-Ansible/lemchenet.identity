@@ -1,0 +1,26 @@
+---
+- name: Read the certificates, two settings and the start of the service
+  ansible.builtin.shell: |
+    set -euo pipefail
+    db=/etc/dirsrv/slapd-test
+    fp() { openssl x509 -noout -fingerprint -sha256 | cut -d= -f2; }
+    setting() { dsconf test config get "$1" | cut -d' ' -f2; }
+    cat <<END
+    server: "$(certutil -L -d $db -n Server-Cert -a | fp)"
+    ca: "$(certutil -L -d $db -n 'Example CA' -a | fp)"
+    server1: "$(fp < /root/tls/server1.crt)"
+    server2: "$(fp < /root/tls/server2.crt)"
+    ca1: "$(fp < /root/tls/ca1.crt)"
+    ca2: "$(fp < /root/tls/ca2.crt)"
+    sizelimit: "$(setting nsslapd-sizelimit)"
+    grace: "$(setting nsslapd-disk-monitoring-grace-period)"
+    started: "$(systemctl show dirsrv@test -p ExecMainStartTimestampMonotonic --value)"
+    END
+  args:
+    executable: /bin/bash
+  register: role_ds_state_output
+  changed_when: false
+
+- name: Keep it
+  ansible.builtin.set_fact:
+    role_ds_state: "{{ role_ds_state_output.stdout | from_yaml }}"

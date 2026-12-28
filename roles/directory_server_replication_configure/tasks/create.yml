@@ -1,0 +1,20 @@
+---
+- name: Create the agreement
+  ansible.builtin.command:
+    argv:
+      - dsconf
+      - "{{ directory_server_replication_configure_instance_name }}"
+      - repl-agmt
+      - create
+      - --suffix={{ directory_server_replication_configure_suffix }}
+      - --host={{ directory_server_replication_configure_partner.host }}
+      - --port={{ directory_server_replication_configure_partner_port }}
+      - --conn-protocol={{ directory_server_replication_configure_partner.protocol | default('StartTLS') }}
+      - --bind-dn={{ directory_server_replication_configure_dn }}
+      - --bind-passwd-file=/dev/stdin
+      - --bind-method=SIMPLE
+      - "{{ directory_server_replication_configure_key }}"
+    stdin: "{{ directory_server_replication_configure_password }}"
+    stdin_add_newline: false
+  no_log: true
+  changed_when: true

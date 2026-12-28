@@ -1,0 +1,129 @@
+---
+- name: Install what the test needs
+  ansible.builtin.apt:
+    name: [ldap-utils, openssl]
+    update_cache: true
+
+- name: Install the server with its defaults
+  ansible.builtin.include_role:
+    name: lemchenet.identity.directory_server_install
+
+- name: Try the server as a client
+  ansible.builtin.shell: |
+    set -o pipefail
+    ldap="-x -H ldap://127.0.0.1 -o ldif-wrap=no"
+    echo "login over TLS: $(LDAPTLS_REQCERT=never ldapwhoami $ldap -ZZ -D 'cn=Directory Manager' -w "$PASSWORD" 2>&1)"
+    echo "login without TLS: $(ldapwhoami $ldap -D 'cn=Directory Manager' -w "$PASSWORD" 2>&1 | head -1)"
+    echo "anonymous: $(ldapsearch $ldap -b dc=example,dc=com -LLL dn 2>&1 | head -1)"
+    echo "anonymous rootdse: $(ldapsearch $ldap -b '' -s base -LLL namingContexts 2>&1 | grep naming)"
+    export LDAPTLS_REQCERT=never
+    echo "entries: $(ldapsearch -x -H ldaps://127.0.0.1 -D 'cn=Directory Manager' -w "$PASSWORD" -b dc=example,dc=com -LLL dn | grep people)"
+    echo "service: $(systemctl is-enabled dirsrv@test) $(systemctl is-active dirsrv@test)"
+    echo "files with the password: $({ grep -rlsF -- "$PASSWORD" /etc /root /run /tmp /var || true; } | tr '\n' ' ')"
+  args:
+    executable: /bin/bash
+  environment:
+    PASSWORD: "{{ role_ds_password }}"
+  register: role_ds_client
+  changed_when: false
+
+- name: Check what the client sees
+  ansible.builtin.assert:
+    that:
+      - "'login over TLS: dn: cn=directory manager' in seen"
+      - "'login without TLS: ldap_bind: Confidentiality required (13)' in seen"
+      - "'anonymous: Inappropriate authentication (48)' in seen or 'anonymous: ldap_bind: Inappropriate authentication (48)' in seen"
+      - "'anonymous rootdse: namingContexts: dc=example,dc=com' in seen"
+      - "'ou=people,dc=example,dc=com' in seen"
+      - "'service: enabled active' in seen"
+      - "'files with the password: \n' in seen ~ '\n'"
+  vars:
+    seen: "{{ role_ds_client.stdout }}"
+
+- name: Create two CAs, and two certificates of the second
+  ansible.builtin.shell: |
+    set -eu
+    mkdir -p /root/tls && cd /root/tls
+    for ca in ca1 ca2; do openssl req -x509 -newkey rsa:2048 -nodes -keyout $ca.key -out $ca.crt -subj "/CN=Example $ca" -days 30; done
+    printf 'subjectAltName=DNS:ds.example.com' > names
+    for n in 1 2; do
+      openssl req -newkey rsa:2048 -nodes -keyout server$n.key -out server$n.csr -subj /CN=ds.example.com
+      openssl x509 -req -in server$n.csr -CA ca2.crt -CAkey ca2.key -extfile names -days 20 -out server$n.crt
+    done
+    cp ca1.crt ca.crt; cp server1.crt server.crt; cp server1.key server.key
+  args:
+    creates: /root/tls/server.key
+
+- name: Use the certificate, with a CA that is wrong, and other settings
+  ansible.builtin.include_role:
+    name: lemchenet.identity.directory_server_install
+  vars: &tls
+    directory_server_install_tls_certificate: /root/tls/server.crt
+    directory_server_install_tls_private_key: /root/tls/server.key
+    directory_server_install_ca_certificates:
+      - name: Example CA
+        path: /root/tls/ca.crt
+    directory_server_install_settings:
+      nsslapd-sizelimit: 1234
+      nsslapd-disk-monitoring-grace-period: 90
+
+- name: Read what the instance uses
+  ansible.builtin.include_tasks: &state state.yml
+
+- name: Remember it
+  ansible.builtin.set_fact:
+    role_ds_first: "{{ role_ds_state }}"
+
+- name: Check the certificate and settings
+  ansible.builtin.assert:
+    that:
+      - role_ds_state.server == role_ds_state.server1
+      - role_ds_state.ca == role_ds_state.ca1
+      - role_ds_state.sizelimit == '1234'
+      - role_ds_state.grace == '90'
+
+- name: Apply the same again
+  ansible.builtin.include_role:
+    name: lemchenet.identity.directory_server_install
+  vars: *tls
+
+- name: Read what the instance uses
+  ansible.builtin.include_tasks: *state
+
+- name: Check that nothing changed, and that the server did not restart
+  ansible.builtin.assert:
+    that: role_ds_state == role_ds_first
+
+- name: Renew the certificate and correct the CA
+  ansible.builtin.shell: cd /root/tls && cp ca2.crt ca.crt && cp server2.crt server.crt && cp server2.key server.key
+  changed_when: true
+
+- name: Apply the role after the renewal
+  ansible.builtin.include_role:
+    name: lemchenet.identity.directory_server_install
+  vars: *tls
+
+- name: Read what the instance uses
+  ansible.builtin.include_tasks: *state
+
+- name: Connect as a client that trusts the CA
+  ansible.builtin.command: >-
+    openssl s_client -connect 127.0.0.1:636 -CAfile /root/tls/ca2.crt -verify_return_error -verify_hostname ds.example.com
+  args:
+    stdin: ""
+  register: role_ds_tls
+  changed_when: false
+
+- name: Check that the server uses the new certificate and CA
+  ansible.builtin.assert:
+    that:
+      - role_ds_state.server == role_ds_state.server2
+      - role_ds_state.ca == role_ds_state.ca2
+      - role_ds_state.started != role_ds_first.started
+      - "'Verify return code: 0 (ok)' in role_ds_tls.stdout"
+
+- name: Remove the server, for the next test
+  ansible.builtin.include_role:
+    name: lemchenet.identity.directory_server_uninstall
+  vars:
+    directory_server_uninstall_instance_name: test

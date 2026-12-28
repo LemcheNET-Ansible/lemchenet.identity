@@ -1,0 +1,30 @@
+---
+- name: Create the instance from a temporary file
+  block:
+    - name: Create a temporary file
+      ansible.builtin.tempfile:
+        suffix: .inf
+      register: directory_server_install_file
+
+    - name: Describe the instance
+      ansible.builtin.template:
+        src: instance.inf.j2
+        dest: "{{ directory_server_install_file.path }}"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      when: directory_server_install_file.path is defined
+
+    - name: Create the instance
+      ansible.builtin.command:
+        argv: [dscreate, from-file, "{{ directory_server_install_file.path | default('') }}"]
+        creates: "{{ directory_server_install_folder }}"
+      # dscreate fails when it runs twice at once on a host.
+      throttle: 1
+  always:
+    - name: Delete the temporary file, which holds the password
+      ansible.builtin.file:
+        path: "{{ directory_server_install_file.path }}"
+        state: absent
+      when: directory_server_install_file.path is defined

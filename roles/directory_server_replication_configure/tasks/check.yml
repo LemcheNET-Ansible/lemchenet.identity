@@ -1,0 +1,53 @@
+---
+- name: Check the replication to the partner
+  block:
+    - name: Read the status
+      ansible.builtin.command:
+        argv:
+          - dsconf
+          - -j
+          - "{{ directory_server_replication_configure_instance_name }}"
+          - repl-agmt
+          - get
+          - --suffix={{ directory_server_replication_configure_suffix }}
+          - "{{ directory_server_replication_configure_agreement }}"
+      # The output has the encrypted password.
+      no_log: true
+      register: directory_server_replication_configure_status
+      changed_when: false
+
+    - name: Try again with a new agreement
+      when: directory_server_replication_configure_status.stdout is not search(directory_server_replication_configure_works)
+      block:
+        - name: Replace the agreement
+          ansible.builtin.include_tasks: recreate.yml
+
+        - name: Wait until the replication works
+          ansible.builtin.command:
+            argv:
+              - dsconf
+              - -j
+              - "{{ directory_server_replication_configure_instance_name }}"
+              - repl-agmt
+              - get
+              - --suffix={{ directory_server_replication_configure_suffix }}
+              - "{{ directory_server_replication_configure_agreement }}"
+          # The output has the encrypted password.
+          no_log: true
+          register: directory_server_replication_configure_status
+          changed_when: false
+          retries: 12
+          delay: 5
+          until: >-
+            directory_server_replication_configure_status.stdout
+            is search('database generation|Invalid credentials|' ~ directory_server_replication_configure_works)
+          failed_when: directory_server_replication_configure_status.stdout is not search(directory_server_replication_configure_works)
+  rescue:
+    - name: Say why the replication does not work
+      ansible.builtin.fail:
+        msg: >-
+          Replication to {{ directory_server_replication_configure_partner.host }} does not work:
+          {{ (directory_server_replication_configure_status.stdout | default('{}', true) | from_json).attrs.nsds5replicalastupdatestatus
+             | default(['no status']) | first }}.
+          {{ 'The servers have different data. Choose the one to keep, and run the role once with directory_server_replication_configure_initialize_from.'
+             if directory_server_replication_configure_status.stdout | default('') is search('database generation') else '' }}

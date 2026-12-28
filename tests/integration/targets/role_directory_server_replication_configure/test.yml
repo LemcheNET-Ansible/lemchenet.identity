@@ -1,0 +1,216 @@
+---
+- name: Prepare
+  hosts: testhost
+  gather_facts: false
+  tasks:
+    - name: Add the two servers to the inventory
+      ansible.builtin.add_host: >-
+        {{ hostvars['testhost'] | dict2items | selectattr('key', 'match', 'ansible_(host|port|user|connection|ssh|python|pipelining)')
+           | items2dict | combine({'name': item, 'groups': 'servers'}) }}
+      loop: [one, two]
+
+    - name: Install what the test needs
+      ansible.builtin.apt:
+        name: [ldap-utils, openssl]
+        update_cache: true
+
+    - name: Give the host a name
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        line: 127.0.0.1 ds.example.com
+        unsafe_writes: true
+
+    - name: Create a CA and a certificate
+      ansible.builtin.shell: |
+        set -eu
+        mkdir -p /root/replication && cd /root/replication
+        openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt -subj "/CN=Example CA" -days 30
+        printf 'subjectAltName=DNS:ds.example.com' > names
+        openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj /CN=ds.example.com
+        openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -extfile names -days 20 -out server.crt
+      args:
+        creates: /root/replication/server.crt
+
+- name: Install the servers, one at a time because they share a host
+  hosts: servers
+  gather_facts: false
+  serial: 1
+  vars_files: vars.yml
+  tasks: &install
+    - name: Install the server
+      ansible.builtin.include_role:
+        name: lemchenet.identity.directory_server_install
+
+- name: Replicate
+  hosts: servers
+  gather_facts: false
+  vars_files: vars.yml
+  tasks:
+    - name: Create an entry that exists only on this server
+      ansible.builtin.include_tasks: &entry entry.yml
+      vars:
+        entry: "only-{{ inventory_hostname }}"
+
+    - name: Configure replication without saying which data to keep
+      block:
+        - name: Apply the role
+          ansible.builtin.include_role:
+            name: lemchenet.identity.directory_server_replication_configure
+      rescue:
+        - name: Remember why it failed
+          ansible.builtin.set_fact:
+            why: "{{ ansible_failed_result.msg }}"
+
+    - name: Read the entries
+      ansible.builtin.include_tasks: &entries entries.yml
+
+    - name: Check that it failed with a clear reason, and changed no data
+      ansible.builtin.assert:
+        that:
+          - "'The servers have different data' in why"
+          - entries == ['only-' ~ inventory_hostname]
+
+    - name: Configure replication with the data of the first server
+      ansible.builtin.include_role:
+        name: lemchenet.identity.directory_server_replication_configure
+      vars:
+        directory_server_replication_configure_initialize_from: one
+
+    - name: Create an entry on each server
+      ansible.builtin.include_tasks: *entry
+      vars:
+        entry: "from-{{ inventory_hostname }}"
+
+    - name: Wait until both servers have the same entries
+      ansible.builtin.include_tasks: *entries
+      vars:
+        wanted: 3
+
+    - name: Check that changes go in both directions
+      ansible.builtin.assert:
+        that: entries == ['from-one', 'from-two', 'only-one']
+
+    - name: Read the agreement
+      ansible.builtin.command: &agreement dsconf {{ inventory_hostname }} repl-agmt list --suffix dc=example,dc=com
+      register: agreement_before
+      changed_when: false
+
+    - name: Apply the role again
+      ansible.builtin.include_role:
+        name: lemchenet.identity.directory_server_replication_configure
+
+    - name: Read the agreement again
+      ansible.builtin.command: *agreement
+      register: agreement_after
+      changed_when: false
+
+    - name: Check that it is the same agreement
+      ansible.builtin.assert:
+        that: (agreement_before.stdout | regex_findall(unique)) == (agreement_after.stdout | regex_findall(unique))
+      vars:
+        unique: (?mi)^nsuniqueid. .+
+
+    - name: Apply the role again with the choice of data
+      ansible.builtin.include_role:
+        name: lemchenet.identity.directory_server_replication_configure
+      vars:
+        directory_server_replication_configure_initialize_from: one
+
+    - name: List the agreements
+      ansible.builtin.command: dsconf {{ inventory_hostname }} repl-agmt list --suffix dc=example,dc=com
+      register: agreements
+      changed_when: false
+
+    - name: Check that there is one agreement
+      ansible.builtin.assert:
+        that: agreements.stdout | regex_findall('(?m)^cn. ') | length == 1
+
+- name: Replicate with a wrong password
+  hosts: one
+  gather_facts: false
+  vars_files: vars.yml
+  tasks:
+    - name: Delete the agreement
+      ansible.builtin.command: dsconf one repl-agmt delete --suffix dc=example,dc=com ds.example.com:6389
+      changed_when: true
+
+    - name: Try the wrong password
+      block:
+        - name: Apply the role
+          ansible.builtin.include_role:
+            name: lemchenet.identity.directory_server_replication_configure
+          vars:
+            directory_server_replication_configure_password: "{{ lookup('ansible.builtin.password', '/dev/null', seed='wrong') }}"
+      rescue:
+        - name: Remember why it failed
+          ansible.builtin.set_fact:
+            why_password: "{{ ansible_failed_result.msg }}"
+
+    - name: Check the reason
+      ansible.builtin.assert:
+        that: "'Invalid credentials' in why_password"
+
+    - name: Correct the password
+      ansible.builtin.include_role:
+        name: lemchenet.identity.directory_server_replication_configure
+
+- name: Lose the first server
+  hosts: one
+  gather_facts: false
+  tasks:
+    - name: Remove the instance
+      ansible.builtin.include_role:
+        name: lemchenet.identity.directory_server_uninstall
+      vars:
+        directory_server_uninstall_instance_name: one
+
+- name: Build it again, empty
+  hosts: one
+  gather_facts: false
+  vars_files: vars.yml
+  tasks: *install
+
+- name: Replicate again
+  hosts: servers
+  gather_facts: false
+  vars_files: vars.yml
+  tasks:
+    - name: Configure replication without saying which data to keep
+      block:
+        - name: Apply the role
+          ansible.builtin.include_role:
+            name: lemchenet.identity.directory_server_replication_configure
+      rescue:
+        - name: Continue
+          ansible.builtin.meta: noop
+
+    - name: Read the entries
+      ansible.builtin.include_tasks: *entries
+
+    - name: Check that the empty server did not replace the data of the other
+      ansible.builtin.assert:
+        that: entries == ([] if inventory_hostname == 'one' else ['from-one', 'from-two', 'only-one'])
+
+    - name: Restore the first server from the second
+      ansible.builtin.include_role:
+        name: lemchenet.identity.directory_server_replication_configure
+      vars:
+        directory_server_replication_configure_initialize_from: two
+
+    - name: Read the entries
+      ansible.builtin.include_tasks: *entries
+
+    - name: Check that both have all data
+      ansible.builtin.assert:
+        that: entries == ['from-one', 'from-two', 'only-one']
+
+- name: Clean up
+  hosts: servers
+  gather_facts: false
+  serial: 1
+  tasks:
+    - name: Remove the instance
+      ansible.builtin.include_role:
+        name: lemchenet.identity.directory_server_uninstall
+      vars:
+        directory_server_uninstall_instance_name: "{{ inventory_hostname }}"

@@ -1,0 +1,55 @@
+---
+- name: Install two instances
+  ansible.builtin.include_role:
+    name: lemchenet.identity.directory_server_install
+  vars:
+    directory_server_install_instance_name: "{{ item.name }}"
+    directory_server_install_port: "{{ item.port }}"
+    directory_server_install_secure_port: "{{ item.port + 1 }}"
+  loop:
+    - {name: one, port: 3890}
+    - {name: two, port: 4890}
+
+- name: Create a file of the old role
+  ansible.builtin.copy:
+    content: ""
+    dest: /etc/sysctl.d/99-389-ds.conf
+    mode: "0644"
+
+- name: Remove the first
+  ansible.builtin.include_role:
+    name: lemchenet.identity.directory_server_uninstall
+  vars:
+    directory_server_uninstall_instance_name: one
+
+- name: Look at what is left
+  ansible.builtin.shell: |
+    ls -d /etc/dirsrv/slapd-* /var/lib/dirsrv/slapd-*
+    systemctl is-active dirsrv@two
+    dsconf two backend suffix list
+  register: role_ds_left
+  changed_when: false
+
+- name: Check that only the first is gone
+  ansible.builtin.assert:
+    that:
+      - "'slapd-one' not in role_ds_left.stdout"
+      - "'/etc/dirsrv/slapd-two' in role_ds_left.stdout_lines"
+      - "'active' in role_ds_left.stdout_lines"
+      - "'dc=example,dc=com' in role_ds_left.stdout"
+
+- name: Remove the second, and once more when it is gone
+  ansible.builtin.include_role:
+    name: lemchenet.identity.directory_server_uninstall
+  vars:
+    directory_server_uninstall_instance_name: two
+  loop: [1, 2]
+
+- name: Look for what is left
+  ansible.builtin.shell: |
+    ls -d /etc/dirsrv /var/lib/dirsrv /var/log/dirsrv /etc/sysctl.d/99-389-ds.conf
+    pgrep -l ns-slapd
+    command -v dsctl
+  register: role_ds_nothing
+  changed_when: false
+  failed_when: role_ds_nothing.stdout | length > 0

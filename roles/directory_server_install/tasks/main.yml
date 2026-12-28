@@ -1,0 +1,39 @@
+---
+- name: Install 389 Directory Server
+  become: true
+  vars:
+    directory_server_install_folder: "/etc/dirsrv/slapd-{{ directory_server_install_instance_name }}"
+  block:
+    - name: Check that the certificate and its key are both there or both missing
+      ansible.builtin.assert:
+        that: (directory_server_install_tls_certificate | length > 0) == (directory_server_install_tls_private_key | length > 0)
+        fail_msg: Set both directory_server_install_tls_certificate and directory_server_install_tls_private_key, or neither.
+        quiet: true
+
+    - name: Install the packages
+      ansible.builtin.apt:
+        name:
+          - 389-ds-base
+          - libnss3-tools
+          - python3-lib389
+        cache_valid_time: 3600
+        update_cache: true
+
+    - name: Look for the instance
+      ansible.builtin.stat:
+        path: "{{ directory_server_install_folder }}"
+      register: directory_server_install_old
+
+    - name: Create the instance
+      ansible.builtin.include_tasks: create.yml
+      when: not directory_server_install_old.stat.exists
+
+    # In check mode there is no instance yet on the first run, and nothing after this can be predicted.
+    - name: Look for the instance again
+      ansible.builtin.stat:
+        path: "{{ directory_server_install_folder }}"
+      register: directory_server_install_new
+
+    - name: Configure the instance
+      ansible.builtin.include_tasks: configure.yml
+      when: directory_server_install_new.stat.exists

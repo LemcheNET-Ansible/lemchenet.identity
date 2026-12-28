@@ -1,0 +1,13 @@
+---
+argument_specs:
+  main:
+    short_description: Remove an instance of 389 Directory Server with its data
+    description:
+      - Removes an instance with its data, certificates and logs. B(This cannot be undone.) Make a backup first.
+      - When no other instance is left, it also removes the packages and their folders.
+      - It does not change other servers. Remove their agreements with this one first.
+    options:
+      directory_server_uninstall_instance_name:
+        description: The name of the instance. It has no default, because its data is deleted.
+        type: str
+        required: true

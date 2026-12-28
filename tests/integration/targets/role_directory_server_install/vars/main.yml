@@ -1,0 +1,6 @@
+---
+role_ds_password: "{{ lookup('ansible.builtin.password', '/dev/null', seed='directory') }}"
+directory_server_install_instance_name: test
+directory_server_install_host_name: ds.example.com
+directory_server_install_suffix: dc=example,dc=com
+directory_server_install_root_password: "{{ role_ds_password }}"

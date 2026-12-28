@@ -1,0 +1,16 @@
+[general]
+full_machine_name = {{ directory_server_install_host_name }}
+selinux = False
+start = True
+
+[slapd]
+instance_name = {{ directory_server_install_instance_name }}
+root_password = {{ directory_server_install_root_password }}
+port = {{ directory_server_install_port }}
+secure_port = {{ directory_server_install_secure_port }}
+self_sign_cert = True
+
+[backend-userroot]
+create_suffix_entry = True
+sample_entries = {{ 'yes' if directory_server_install_sample_entries else 'no' }}
+suffix = {{ directory_server_install_suffix }}
