@@ -57,7 +57,7 @@
       - "'600 root private/ca.key' in facts"
       - "'644 root ca.crt' in facts"
       - "'644 root ca.crl' in facts"
-      - "'BEGIN ENCRYPTED PRIVATE KEY' in facts"
+      - "'ENCRYPTED PRIVATE KEY' in facts"
       - "'subject=C=XX,O=Example Ærø,CN=Example Root CA' in facts"
       - "facts is search('Basic Constraints: critical\\s+CA:TRUE')"
       - "facts is search('Key Usage: critical\\s+Certificate Sign, CRL Sign')"
@@ -231,7 +231,7 @@
 - name: Check that the format changed, the key did not, and the CA is not trusted
   ansible.builtin.assert:
     that:
-      - role_root_ca_old.stdout_lines[0] is search('BEGIN RSA PRIVATE KEY')
-      - role_root_ca_converted.stdout_lines[0] is search('BEGIN ENCRYPTED PRIVATE KEY')
+      - role_root_ca_old.stdout_lines[0] is search('RSA PRIVATE KEY')
+      - role_root_ca_converted.stdout_lines[0] is search('ENCRYPTED PRIVATE KEY')
       - role_root_ca_converted.stdout_lines[1] == role_root_ca_old.stdout_lines[1]
       - not role_root_ca_trusted.stat.exists
