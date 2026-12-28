@@ -1,0 +1,5 @@
+---
+- name: Update the trusted certificates with the root CA
+  ansible.builtin.command: update-ca-certificates
+  become: true
+  changed_when: true

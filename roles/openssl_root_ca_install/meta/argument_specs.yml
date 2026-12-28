@@ -1,0 +1,94 @@
+---
+argument_specs:
+  main:
+    short_description: Create a root certificate authority with a certificate revocation list
+    description:
+      - Creates an RSA key, a certificate signed with that key, and a certificate revocation list (CRL).
+      - It never replaces an existing key or certificate. It fails if the password is wrong, if the key is
+        gone but the certificate is there, or if the variables no longer match the certificate. To start
+        a new CA, move the old files away yourself.
+      - To use an existing CA, put its files in O(openssl_root_ca_install_directory) first. A key in an
+        older format is converted to PKCS#8, which protects the password better. The key itself stays the same.
+      - The files are C(private/ca.key), C(ca.crt) and C(ca.crl). It does not publish them, and does not
+        sign other certificates.
+      - Run it more often than O(openssl_root_ca_install_crl_renew_days), because a CRL expires.
+      - The CRL has no CRL number, because the module M(community.crypto.x509_crl) cannot write one.
+    options:
+      openssl_root_ca_install_common_name:
+        description: The name of the CA, such as V(Example Root CA). It cannot change later.
+        type: str
+        required: true
+      openssl_root_ca_install_password:
+        description: The password that encrypts the key. It cannot be empty, and the role does not change it.
+        type: str
+        required: true
+        no_log: true
+      openssl_root_ca_install_directory:
+        description: The folder of the CA.
+        type: path
+        default: /etc/ssl/root-ca
+      openssl_root_ca_install_subject:
+        description:
+          - What comes before the common name in the subject, in order.
+          - Each item is a dictionary with one key, such as C(countryName) or C(organizationName).
+        type: list
+        elements: dict
+        default: []
+      openssl_root_ca_install_key_size:
+        description: The size of the key in bits. The role fails if an existing key has another size.
+        type: int
+        default: 4096
+      openssl_root_ca_install_not_after:
+        description:
+          - When a new certificate expires, relative to now or as C(YYYYMMDDHHMMSSZ).
+          - Changing it does not affect an existing certificate, and the role does not renew one.
+        type: str
+        default: +3650d
+      openssl_root_ca_install_trust:
+        description: Whether this host trusts the CA. V(false) does not remove trust that is there.
+        type: bool
+        default: true
+      openssl_root_ca_install_crl_days:
+        description: How many days a CRL is valid.
+        type: int
+        default: 30
+      openssl_root_ca_install_crl_renew_days:
+        description: Make a new CRL when the present one expires in fewer days than this.
+        type: int
+        default: 10
+      openssl_root_ca_install_revoked_certificates:
+        description:
+          - The certificates to revoke. The CRL holds exactly these.
+          - Keep a certificate in the list until it has expired.
+          - Identify each one with one of C(serial_number), C(path) and C(content).
+        type: list
+        elements: dict
+        default: []
+        options:
+          serial_number:
+            description: The serial number as an integer.
+            type: raw
+          path:
+            description: The certificate as a PEM file on the host.
+            type: path
+          content:
+            description: The certificate as PEM text.
+            type: str
+          revocation_date:
+            description: When it was revoked, as C(YYYYMMDDHHMMSSZ) in UTC.
+            type: str
+            required: true
+          reason:
+            description: Why it was revoked.
+            type: str
+            choices:
+              - unspecified
+              - key_compromise
+              - ca_compromise
+              - affiliation_changed
+              - superseded
+              - cessation_of_operation
+              - certificate_hold
+              - privilege_withdrawn
+              - aa_compromise
+              - remove_from_crl

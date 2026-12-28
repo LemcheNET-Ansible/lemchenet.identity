@@ -1,0 +1,18 @@
+major_changes:
+  - >-
+    openssl_root_ca_install role - create a root CA with a key, a certificate and a revocation list. It comes from
+    ansible-role-openssl_root_ca_install v1.0.0. The YubiKey steps, ``openssl.cnf`` and the folders for signing with
+    ``openssl ca`` are left out.
+minor_changes:
+  - openssl_root_ca_install role - take the password from ``openssl_root_ca_install_password``.
+  - openssl_root_ca_install role - make keys of 4096 bits, and store them as PKCS#8. The old role made 2048 bits.
+  - openssl_root_ca_install role - keep the files in one folder, ``/etc/ssl/root-ca`` by default.
+  - openssl_root_ca_install role - no longer set the private key as a fact.
+bugfixes:
+  - >-
+    openssl_root_ca_install role - fail when the password is wrong, the key is gone, or the variables do not match the
+    certificate. The old role made a new key or certificate, which ends trust in everything the CA has signed.
+  - >-
+    openssl_root_ca_install role - always create the revocation list, sign it with the password of the key, and give it the
+    same issuer as the certificate. The old role only tried when it had found an expired certificate.
+  - openssl_root_ca_install role - renew the revocation list only when it is about to expire.

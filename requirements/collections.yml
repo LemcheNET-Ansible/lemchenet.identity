@@ -1,0 +1,6 @@
+---
+# For the checks. From GitHub at the commit of a release, so that nothing comes from Ansible Galaxy.
+collections:
+  - name: https://github.com/ansible-collections/community.crypto.git
+    type: git
+    version: 5ef61780c071f43dd84786089b25138643b10bcd  # 3.6.0
