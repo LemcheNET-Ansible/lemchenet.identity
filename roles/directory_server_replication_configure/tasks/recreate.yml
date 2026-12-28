@@ -1,0 +1,19 @@
+---
+# The server remembers the last status of an agreement. It still says "succeeded" after the partner is built again, and
+# after a failure it waits up to five minutes before it tries again. A new agreement has a true status within seconds.
+- name: Replace the agreement
+  when: directory_server_replication_configure_agreement == directory_server_replication_configure_key
+  block:
+    - name: Delete the agreement
+      ansible.builtin.command:
+        argv:
+          - dsconf
+          - "{{ directory_server_replication_configure_instance_name }}"
+          - repl-agmt
+          - delete
+          - --suffix={{ directory_server_replication_configure_suffix }}
+          - "{{ directory_server_replication_configure_agreement }}"
+      changed_when: true
+
+    - name: Create it again
+      ansible.builtin.include_tasks: create.yml

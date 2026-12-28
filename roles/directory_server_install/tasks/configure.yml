@@ -1,0 +1,96 @@
+---
+- name: Configure the instance
+  vars:
+    directory_server_install_pem: (?s)-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----
+    # The settings of the caller win.
+    directory_server_install_wanted: >-
+      {{ {'nsslapd-port': directory_server_install_port,
+          'nsslapd-securePort': directory_server_install_secure_port,
+          'nsslapd-security': 'on',
+          'nsslapd-require-secure-binds': 'on',
+          'nsslapd-allow-anonymous-access': directory_server_install_anonymous_access,
+          'nsslapd-disk-monitoring': 'on',
+          'nsslapd-disk-monitoring-threshold': 2097152,
+          'nsslapd-disk-monitoring-grace-period': 120,
+          'nsslapd-disk-monitoring-logging-critical': 'on'}
+         | combine(directory_server_install_settings) }}
+  block:
+    - name: Import the CA certificates
+      ansible.builtin.include_tasks: ca_certificate.yml
+      loop: "{{ directory_server_install_ca_certificates }}"
+      loop_control:
+        loop_var: directory_server_install_ca
+        label: "{{ directory_server_install_ca.name }}"
+
+    - name: Import the server certificate
+      when: directory_server_install_tls_certificate | length > 0
+      block:
+        - name: Read the server certificate
+          ansible.builtin.slurp:
+            src: "{{ directory_server_install_tls_certificate }}"
+          register: directory_server_install_certificate_file
+
+        - name: Read the server certificate that the instance uses
+          ansible.builtin.command:
+            argv: [certutil, -L, -d, "{{ directory_server_install_folder }}", -n, Server-Cert, -a]
+          register: directory_server_install_certificate_used
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: Import the server certificate and its key
+          ansible.builtin.command:
+            argv:
+              - dsctl
+              - "{{ directory_server_install_instance_name }}"
+              - tls
+              - import-server-key-cert
+              - "{{ directory_server_install_tls_certificate }}"
+              - "{{ directory_server_install_tls_private_key }}"
+          register: directory_server_install_certificate_import
+          changed_when: true
+          when: >-
+            directory_server_install_certificate_file.content | b64decode | regex_findall(directory_server_install_pem)
+            | map('regex_replace', '\s', '') | first
+            not in directory_server_install_certificate_used.stdout | regex_replace('\s', '')
+
+    - name: Read the settings
+      ansible.builtin.command:
+        argv: "{{ ['dsconf', '-j', directory_server_install_instance_name, 'config', 'get'] + directory_server_install_wanted.keys() | list }}"
+      register: directory_server_install_current
+      changed_when: false
+      check_mode: false
+
+    - name: Change the settings that differ
+      ansible.builtin.command:
+        argv: "{{ ['dsconf', directory_server_install_instance_name, 'config', 'replace'] + directory_server_install_changes }}"
+      vars:
+        directory_server_install_attributes: "{{ (directory_server_install_current.stdout | from_json).attrs }}"
+        directory_server_install_changes: >-
+          {{ directory_server_install_wanted.keys() | zip(directory_server_install_wanted.values()) | map('join', '=')
+             | difference(directory_server_install_attributes.keys()
+                          | zip(directory_server_install_attributes.values() | map('join', ',')) | map('join', '=')) }}
+      register: directory_server_install_replace
+      changed_when: true
+      when: directory_server_install_changes | length > 0
+
+    # Not a handler: replication, which often follows in the same play, needs the new certificate.
+    - name: Restart the instance
+      ansible.builtin.systemd_service:
+        name: "dirsrv@{{ directory_server_install_instance_name }}"
+        state: restarted
+      throttle: 1
+      when: >-
+        directory_server_install_replace is changed
+        or directory_server_install_certificate_import | default({}) is changed
+        or directory_server_install_ca_imported | default(false)
+
+    - name: Forget that a CA certificate was imported
+      ansible.builtin.set_fact:
+        directory_server_install_ca_imported: false
+
+    - name: Start the instance, also after a reboot
+      ansible.builtin.systemd_service:
+        name: "dirsrv@{{ directory_server_install_instance_name }}"
+        state: started
+        enabled: true

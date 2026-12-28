@@ -1,0 +1,63 @@
+---
+argument_specs:
+  main:
+    short_description: Replicate a suffix between instances of 389 Directory Server
+    description:
+      - Makes an instance a supplier, which accepts changes and sends them to its partners. For replication
+        in both directions, run the role on both servers, in the same play.
+      - The instance has to trust the CA of the certificate of each partner. The role
+        P(lemchenet.identity.directory_server_install#role) can import it.
+      - Two new servers never replicate by themselves, because each has its own data. The role then fails and
+        says so. Choose the server whose data to keep, and run the role once with
+        O(directory_server_replication_configure_initialize_from).
+      - It fails when replication to a partner does not work. It does not remove partners.
+      - When replication does not work, it replaces the agreement if it made it itself. It never replaces one that was
+        made in another way.
+    options:
+      directory_server_replication_configure_suffix:
+        description: The suffix to replicate.
+        type: str
+        required: true
+      directory_server_replication_configure_replica_id:
+        description: The number of this server, from 1 to 65534. Each server needs its own.
+        type: int
+        required: true
+      directory_server_replication_configure_password:
+        description: >-
+          The password of C(cn=replication manager,cn=config), with which the servers log in to each other. It
+          has to be the same on all servers. The role sets it when it enables replication, and does not change
+          it later.
+        type: str
+        required: true
+        no_log: true
+      directory_server_replication_configure_instance_name:
+        description: The name of the instance.
+        type: str
+        default: default
+      directory_server_replication_configure_partners:
+        description: The servers to send changes to.
+        type: list
+        elements: dict
+        default: []
+        options:
+          host:
+            description: The full name of the partner, as in its certificate.
+            type: str
+            required: true
+          port:
+            description: The port of the partner.
+            type: int
+            default: 389
+          protocol:
+            description: How to protect the connection.
+            type: str
+            choices: [StartTLS, LDAPS]
+            default: StartTLS
+      directory_server_replication_configure_initialize_from:
+        description:
+          - The inventory name of the server whose data to keep. B(It deletes the data of its partners) and sends
+            them its own, but only to partners that have other data. On other hosts it does nothing.
+          - Do not keep it in the inventory. If that server is ever built again, it would replace the data of
+            its partners with its own empty directory. Use C(--extra-vars), once.
+        type: str
+        default: ""

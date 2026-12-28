@@ -1,0 +1,22 @@
+---
+ports: {one: 5389, two: 6389}
+other: "{{ 'two' if inventory_hostname == 'one' else 'one' }}"
+root_password: "{{ lookup('ansible.builtin.password', '/dev/null', seed='directory') }}"
+directory_server_install_instance_name: "{{ inventory_hostname }}"
+directory_server_install_host_name: ds.example.com
+directory_server_install_port: "{{ ports[inventory_hostname] }}"
+directory_server_install_secure_port: "{{ ports[inventory_hostname] + 247 }}"
+directory_server_install_suffix: dc=example,dc=com
+directory_server_install_root_password: "{{ root_password }}"
+directory_server_install_tls_certificate: /root/replication/server.crt
+directory_server_install_tls_private_key: /root/replication/server.key
+directory_server_install_ca_certificates:
+  - name: Example CA
+    path: /root/replication/ca.crt
+directory_server_replication_configure_instance_name: "{{ inventory_hostname }}"
+directory_server_replication_configure_suffix: dc=example,dc=com
+directory_server_replication_configure_replica_id: "{{ 1 if inventory_hostname == 'one' else 2 }}"
+directory_server_replication_configure_password: "{{ lookup('ansible.builtin.password', '/dev/null', seed='replication') }}"
+directory_server_replication_configure_partners:
+  - host: ds.example.com
+    port: "{{ ports[other] }}"

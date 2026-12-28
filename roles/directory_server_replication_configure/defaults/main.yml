@@ -1,0 +1,4 @@
+---
+directory_server_replication_configure_instance_name: default
+directory_server_replication_configure_partners: []
+directory_server_replication_configure_initialize_from: ""

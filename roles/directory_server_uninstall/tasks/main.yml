@@ -1,0 +1,45 @@
+---
+- name: Remove 389 Directory Server
+  become: true
+  block:
+    - name: Look for the instance
+      ansible.builtin.stat:
+        path: "/etc/dirsrv/slapd-{{ directory_server_uninstall_instance_name }}"
+      register: directory_server_uninstall_instance
+
+    - name: Remove the instance
+      ansible.builtin.command:
+        argv: [dsctl, "{{ directory_server_uninstall_instance_name }}", remove, --do-it]
+      changed_when: true
+      when: directory_server_uninstall_instance.stat.exists
+
+    - name: Look for other instances
+      ansible.builtin.find:
+        paths: /etc/dirsrv
+        patterns: slapd-*
+        file_type: directory
+      register: directory_server_uninstall_instances
+
+    - name: Remove what all instances share
+      when: >-
+        directory_server_uninstall_instances.files | map(attribute='path') | map('basename')
+        | difference(['slapd-' ~ directory_server_uninstall_instance_name]) | length == 0
+      block:
+        - name: Remove the packages
+          ansible.builtin.apt:
+            name:
+              - 389-ds-base
+              - python3-lib389
+            state: absent
+            purge: true
+
+        - name: Remove the folders, and two files of an older version of this role
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /etc/dirsrv
+            - /var/lib/dirsrv
+            - /var/log/dirsrv
+            - /etc/sysctl.d/99-389-ds.conf
+            - /etc/security/limits.d/99-389-ds.conf
