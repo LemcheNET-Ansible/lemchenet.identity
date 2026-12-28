@@ -1,0 +1,25 @@
+---
+namespace: lemchenet
+name: identity
+version: 0.0.0
+readme: README.md
+authors:
+  - Valdemar Lemche (https://github.com/atterdag)
+description: Roles and filters for directories, domains and certificate authorities
+license:
+  - GPL-3.0-or-later
+tags: [linux]
+dependencies: {}
+repository: https://github.com/LemcheNET-Ansible/lemchenet.identity
+issues: https://github.com/LemcheNET-Ansible/lemchenet.identity/issues
+build_ignore:
+  - .ansible-lint
+  - .github
+  - .gitignore
+  - .work
+  - .yamllint
+  - Makefile
+  - changelogs/.plugin-cache.yaml
+  - changelogs/fragments
+  - requirements
+  - tests
