@@ -11,17 +11,24 @@ Roles and filters for directories, domains and certificate authorities
 
 ## Install
 
+It is not on Ansible Galaxy yet. Put it in `requirements.yml` with the collection it needs, so that
+nothing has to come from Galaxy:
+
 ```yaml
-# requirements.yml
 collections:
-  - name: git+https://github.com/LemcheNET-Ansible/lemchenet.identity.git
+  - name: https://github.com/LemcheNET-Ansible/lemchenet.identity.git
     type: git
     version: v0.2.0  # a release tag
+  - name: https://github.com/ansible-collections/community.crypto.git
+    type: git
+    version: 3.6.0
 ```
 
 ```bash
 ansible-galaxy collection install -r requirements.yml
 ```
+
+It needs ansible-core 2.20 or later. The roles are made for Ubuntu 24.04.
 
 ## Content
 
@@ -150,8 +157,8 @@ certificate, replicates between two instances in both directions, and builds a l
 its partner. It also deletes an entry on one of two servers and gets it back from a backup.
 
 By hand, every role except `directory_server_backup_configure` also ran in check mode, on a new host and on a finished
-one. The roles that install and replicate the directory server have run on two real hosts. No real CA has used the
-roles yet, and no real directory has used the backup.
+one. The roles that install, replicate and back up the directory server have run on two real hosts with Ubuntu 24.04
+on ARM. Not used for real yet: the root CA, removing a server, and restoring a backup.
 
 Not supported: LDIF that describes changes (`changetype`), and values that point to a file or URL.
 
