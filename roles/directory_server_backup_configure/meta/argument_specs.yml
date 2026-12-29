@@ -1,0 +1,28 @@
+---
+argument_specs:
+  main:
+    short_description: Back up 389 Directory Server every night
+    description:
+      - Installs a script and a systemd timer that export every suffix of an instance to LDIF, while it runs.
+      - Each backup is one file that only root can read. It holds the entries with their password hashes, and for
+        reference the configuration and the schema that were added to the instance.
+      - The backups stay on the host. Copy them elsewhere to survive the loss of all hosts.
+      - The certificates and their keys are not in the backup.
+      - The backups stay when the instance is removed. The timer then does nothing.
+    options:
+      directory_server_backup_configure_instance_name:
+        description: The name of the instance.
+        type: str
+        default: default
+      directory_server_backup_configure_directory:
+        description: The folder for the backups. Each instance gets a folder in it.
+        type: path
+        default: /var/backups/directory-server
+      directory_server_backup_configure_keep:
+        description: How many backups to keep, at least 1. The oldest go only after a new one has succeeded.
+        type: int
+        default: 14
+      directory_server_backup_configure_schedule:
+        description: When to make a backup, as C(OnCalendar) of systemd. A backup that was missed is made at the next start.
+        type: str
+        default: "*-*-* 02:30:00"

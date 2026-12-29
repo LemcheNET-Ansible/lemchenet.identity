@@ -1,0 +1,13 @@
+---
+- name: Search for the entries that the test made
+  ansible.builtin.command: >-
+    ldapsearch -Y EXTERNAL -Q -H ldapi://%2Frun%2Fslapd-{{ inventory_hostname }}.socket -b dc=example,dc=com -LLL "(|(ou=only-*)(ou=from-*))" ou
+  register: search
+  changed_when: false
+  retries: 10
+  delay: 2
+  until: search.stdout | regex_findall('(?m)^ou:') | length >= wanted | default(0)
+
+- name: Keep their names
+  ansible.builtin.set_fact:
+    entries: "{{ search.stdout_lines | select('match', 'ou: ') | map('regex_replace', '^ou: ', '') | sort }}"

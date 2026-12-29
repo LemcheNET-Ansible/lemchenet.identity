@@ -1,0 +1,45 @@
+---
+- name: Back up 389 Directory Server
+  become: true
+  vars:
+    directory_server_backup_configure_unit: "directory-server-backup-{{ directory_server_backup_configure_instance_name }}"
+  block:
+    - name: Check that at least one backup is kept
+      ansible.builtin.assert:
+        that: directory_server_backup_configure_keep >= 1
+        fail_msg: directory_server_backup_configure_keep must be at least 1.
+        quiet: true
+
+    # Check mode skips this task. ansible_check_mode only knows about --check, and not about check_mode on the role.
+    - name: Find out if this is check mode
+      ansible.builtin.command:
+        argv: ["true"]
+      register: directory_server_backup_configure_mode
+      changed_when: false
+
+    - name: Install the script
+      ansible.builtin.copy:
+        src: directory-server-backup
+        dest: /usr/local/sbin/directory-server-backup
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the service and the timer
+      ansible.builtin.template:
+        src: "directory-server-backup.{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ directory_server_backup_configure_unit }}.{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [service, timer]
+      register: directory_server_backup_configure_units
+
+    - name: Start the timer, also after a reboot
+      ansible.builtin.systemd_service:
+        name: "{{ directory_server_backup_configure_unit }}.timer"
+        enabled: true
+        state: "{{ 'restarted' if directory_server_backup_configure_units is changed else 'started' }}"
+        daemon_reload: "{{ directory_server_backup_configure_units is changed }}"
+      # In check mode a new timer is not there yet.
+      when: directory_server_backup_configure_mode is not skipped or directory_server_backup_configure_units is not changed

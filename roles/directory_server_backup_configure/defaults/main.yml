@@ -1,0 +1,5 @@
+---
+directory_server_backup_configure_instance_name: default
+directory_server_backup_configure_directory: /var/backups/directory-server
+directory_server_backup_configure_keep: 14
+directory_server_backup_configure_schedule: "*-*-* 02:30:00"
