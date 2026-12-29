@@ -27,6 +27,7 @@ ansible-galaxy collection install -r requirements.yml
 
 | Role | What it does |
 | :-- | :-- |
+| `directory_server_backup_configure` | Exports the entries of an instance every night, and keeps the last 14 files on the host |
 | `directory_server_install` | Installs 389 Directory Server, an LDAP server, and creates an instance that clients log in to over TLS |
 | `directory_server_replication_configure` | Replicates a suffix between two or more servers |
 | `directory_server_uninstall` | Removes an instance **with its data**, and the packages when no other instance is left |
@@ -80,6 +81,34 @@ of the other servers**, so do it once and do not keep it in the inventory:
 ```bash
 ansible-playbook directory.yml --extra-vars directory_server_replication_configure_initialize_from=ldap1.example.com
 ```
+
+### Back up and restore a directory server
+
+```yaml
+- name: Back up the directory every night
+  hosts: ldap1.example.com,ldap2.example.com
+  tasks:
+    - name: Install the timer
+      ansible.builtin.include_role:
+        name: lemchenet.identity.directory_server_backup_configure
+```
+
+The files are in `/var/backups/directory-server/default`. They hold password hashes, so only root can read them. Copy
+them to another place too: they are lost with the disk. `systemctl start directory-server-backup-default` makes one now.
+
+A restore **replaces all entries** with those of the backup. As root on one server, with your own file name:
+
+```bash
+cd /var/lib/dirsrv/slapd-default/ldif
+tar -xzf /var/backups/directory-server/default/directory-default-20260101T023000Z.tar.gz ./userroot.ldif
+chown dirsrv:dirsrv userroot.ldif
+dsconf default backend import userroot "$PWD/userroot.ldif"
+rm userroot.ldif
+```
+
+Replication then stops, because the servers have different data. That is what keeps the partner from sending a deletion
+again. Send the restored data to the other servers with `directory_server_replication_configure_initialize_from`, as
+above. To restore a server that is lost, install it again first. If a partner is still healthy, copy from that instead.
 
 | Filter | What it does |
 | :-- | :-- |

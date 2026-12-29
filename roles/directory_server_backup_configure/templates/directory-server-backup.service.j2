@@ -1,0 +1,9 @@
+{{ ansible_managed | comment }}
+[Unit]
+Description=Backup of 389 Directory Server {{ directory_server_backup_configure_instance_name }}
+After=dirsrv@{{ directory_server_backup_configure_instance_name }}.service
+ConditionPathExists=/etc/dirsrv/slapd-{{ directory_server_backup_configure_instance_name }}
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/directory-server-backup {{ directory_server_backup_configure_instance_name }} "{{ directory_server_backup_configure_directory }}" {{ directory_server_backup_configure_keep }}

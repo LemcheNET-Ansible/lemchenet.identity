@@ -1,0 +1,9 @@
+---
+- name: Create the entry
+  ansible.builtin.command:
+    cmd: ldapadd -Y EXTERNAL -Q -H ldapi://%2Frun%2Fslapd-{{ inventory_hostname }}.socket
+    stdin: |
+      dn: ou={{ entry }},dc=example,dc=com
+      objectClass: organizationalUnit
+      ou: {{ entry }}
+  changed_when: true

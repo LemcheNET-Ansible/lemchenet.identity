@@ -1,0 +1,10 @@
+{{ ansible_managed | comment }}
+[Unit]
+Description=Backup of 389 Directory Server {{ directory_server_backup_configure_instance_name }}
+
+[Timer]
+OnCalendar={{ directory_server_backup_configure_schedule }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,193 @@
+---
+- name: Prepare
+  hosts: testhost
+  gather_facts: false
+  tasks:
+    - name: Add the two servers to the inventory
+      ansible.builtin.add_host: >-
+        {{ hostvars['testhost'] | dict2items | selectattr('key', 'match', 'ansible_(host|port|user|connection|ssh|python|pipelining)')
+           | items2dict | combine({'name': item, 'groups': 'servers'}) }}
+      loop: [one, two]
+
+    - name: Install what the test needs
+      ansible.builtin.apt:
+        name: [ldap-utils, openssl]
+        update_cache: true
+
+    - name: Give the host a name
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        line: 127.0.0.1 ds.example.com
+        unsafe_writes: true
+
+    - name: Create a CA and a certificate
+      ansible.builtin.shell: |
+        set -eu
+        mkdir -p /root/replication && cd /root/replication
+        openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt -subj "/CN=Example CA" -days 30
+        printf 'subjectAltName=DNS:ds.example.com' > names
+        openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj /CN=ds.example.com
+        openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -extfile names -days 20 -out server.crt
+      args:
+        creates: /root/replication/server.crt
+
+- name: Install the servers, one at a time because they share a host
+  hosts: servers
+  gather_facts: false
+  serial: 1
+  vars_files: vars.yml
+  tasks: &install
+    - name: Install the server
+      ansible.builtin.include_role:
+        name: lemchenet.identity.directory_server_install
+
+- name: Back up and restore
+  hosts: servers
+  gather_facts: false
+  vars_files: vars.yml
+  vars:
+    folder: /var/backups/directory-server/{{ inventory_hostname }}
+    unit: directory-server-backup-{{ inventory_hostname }}
+  tasks:
+    - name: Apply the role in check mode
+      ansible.builtin.include_role:
+        name: lemchenet.identity.directory_server_backup_configure
+        apply:
+          check_mode: true
+
+    - name: Apply the role
+      ansible.builtin.include_role:
+        name: lemchenet.identity.directory_server_backup_configure
+
+    - name: Read when the next backup is
+      ansible.builtin.systemd_service:
+        name: "{{ unit }}.timer"
+      register: timer
+
+    - name: Check the timer
+      ansible.builtin.assert:
+        that:
+          - timer.status.ActiveState == 'active'
+          - timer.status.UnitFileState == 'enabled'
+          - "'02:30:00' in timer.status.TimersCalendar"
+
+    - name: Replicate
+      ansible.builtin.include_role: &replicate
+        name: lemchenet.identity.directory_server_replication_configure
+      vars: &from_one
+        directory_server_replication_configure_initialize_from: one
+
+    - name: Create an entry on each server
+      ansible.builtin.include_tasks: entry.yml
+      vars:
+        entry: "from-{{ inventory_hostname }}"
+
+    - name: Wait until both servers have both
+      ansible.builtin.include_tasks: &entries entries.yml
+      vars:
+        wanted: 2
+
+    - name: Make three backups, of which two are kept
+      ansible.builtin.shell: |
+        set -eu
+        for n in 1 2 3; do systemctl start {{ unit }}; sleep 1.1; done
+        ls -A {{ folder }}
+        stat -c '%a %U' {{ folder }} {{ folder }}/*.tar.gz
+      register: backups
+      changed_when: true
+
+    - name: Check the backups, and that nothing else is left
+      ansible.builtin.assert:
+        that:
+          - backups.stdout_lines | select('match', 'directory-.*gz$') | length == 2
+          - backups.stdout_lines | reject('match', 'directory-.*gz$') | list == ['.lock', '700 root', '600 root', '600 root']
+
+    - name: Delete an entry on the second server
+      ansible.builtin.command: ldapdelete -Y EXTERNAL -Q -H ldapi://%2Frun%2Fslapd-two.socket ou=from-one,dc=example,dc=com
+      changed_when: true
+      when: inventory_hostname == 'two'
+
+    - name: Wait until it is gone everywhere
+      ansible.builtin.command: >-
+        ldapsearch -Y EXTERNAL -Q -H ldapi://%2Frun%2Fslapd-{{ inventory_hostname }}.socket -b dc=example,dc=com -LLL "(ou=from-*)" ou
+      register: search
+      changed_when: false
+      retries: 10
+      delay: 2
+      until: search.stdout is not search('from-one')
+
+    - name: Restore the first server as the README says
+      ansible.builtin.shell: |
+        set -eu
+        cd /var/lib/dirsrv/slapd-one/ldif
+        for backup in {{ folder }}/*.tar.gz; do newest=$backup; done
+        tar -xzf "$newest" ./userroot.ldif
+        chown dirsrv:dirsrv userroot.ldif
+        dsconf one backend import userroot "$PWD/userroot.ldif"
+        rm userroot.ldif
+      changed_when: true
+      when: inventory_hostname == 'one'
+
+    - name: Send the restored data to the second server
+      ansible.builtin.include_role: *replicate
+      vars: *from_one
+
+    - name: Read the entries
+      ansible.builtin.include_tasks: *entries
+      vars:
+        wanted: 2
+
+    - name: Check that the entry is back on both servers
+      ansible.builtin.assert:
+        that: entries == ['from-one', 'from-two']
+
+    - name: Stop the server
+      ansible.builtin.systemd_service:
+        name: dirsrv@{{ inventory_hostname }}
+        state: stopped
+
+    - name: Make a backup of a server that does not run
+      ansible.builtin.systemd_service:
+        name: "{{ unit }}"
+        state: started
+      register: stopped
+      failed_when: stopped is not failed
+
+    - name: Read the reason, and the backups
+      ansible.builtin.shell: |
+        journalctl -u {{ unit }} -n 5 --no-pager
+        ls {{ folder }}
+      register: reason
+      changed_when: false
+
+    - name: Check that the reason is clear and the old backups are kept
+      ansible.builtin.assert:
+        that:
+          - "'does not run' in reason.stdout"
+          - reason.stdout_lines | select('match', 'directory-.*gz$') | length == 2
+
+- name: Clean up
+  hosts: servers
+  gather_facts: false
+  serial: 1
+  tasks:
+    - name: Remove the instance
+      ansible.builtin.include_role:
+        name: lemchenet.identity.directory_server_uninstall
+      vars:
+        directory_server_uninstall_instance_name: "{{ inventory_hostname }}"
+
+    - name: Remove the timer
+      ansible.builtin.systemd_service:
+        name: directory-server-backup-{{ inventory_hostname }}.timer
+        enabled: false
+        state: stopped
+
+    - name: Remove the files of the test
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/directory-server-backup-{{ inventory_hostname }}.timer
+        - /etc/systemd/system/directory-server-backup-{{ inventory_hostname }}.service
+        - /var/backups/directory-server/{{ inventory_hostname }}

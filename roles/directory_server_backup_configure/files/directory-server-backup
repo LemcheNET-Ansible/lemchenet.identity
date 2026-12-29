@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# directory-server-backup <instance> <folder> <number to keep>
+# Exports every suffix of a running instance of 389 Directory Server into one file.
+set -euo pipefail
+umask 077
+instance=${1:?} folder=${2:?}/${1:?} keep=${3:?}
+# The server writes the export itself, and may only do that in its own folder.
+export=/var/lib/dirsrv/slapd-$instance/ldif
+config=/etc/dirsrv/slapd-$instance
+name=directory-$instance-$(date -u +%Y%m%dT%H%M%SZ)
+
+systemctl is-active --quiet "dirsrv@$instance" || { echo "The instance $instance does not run" >&2; exit 1; }
+
+install -d -m 0700 "$2" "$folder"
+exec 9> "$folder/.lock"
+flock -n 9 || { echo "Another backup is running" >&2; exit 1; }
+work=$(mktemp -d "$folder/.work.XXXXXX")
+trap 'rm -rf -- "${work:?}" "${work:?}.part"; rm -f -- "${export:?}"/backup-*.ldif' EXIT
+
+backends=$(dsconf -j "$instance" backend suffix list | python3 -c '
+import json, re, sys
+for item in json.load(sys.stdin)["items"]:
+    print(re.fullmatch(r".* \((.+)\)", item)[1])')
+[[ -n $backends ]] || { echo "The instance has no suffix" >&2; exit 1; }
+
+while read -r backend; do
+  file=backup-$backend.ldif
+  rm -f -- "${export:?}/${file:?}"
+  dsconf "$instance" backend export "$backend" --ldif "$export/$file" < /dev/null
+  # An empty export must not push out the good backups.
+  grep -q '^dn: ' "$export/$file" || { echo "The export of $backend has no entries" >&2; exit 1; }
+  cp -- "$export/$file" "$work/$backend.ldif"
+done <<< "$backends"
+cp -- "$config/dse.ldif" "$work/config-dse.ldif"
+cp -- "$config/schema/99user.ldif" "$work/config-99user.ldif"
+
+tar -C "$work" -czf "$work.part" .
+tar -tzf "$work.part" > /dev/null
+sync "$work.part"
+mv -- "$work.part" "$folder/$name.tar.gz"
+# The names sort by time.
+find "$folder" -maxdepth 1 -name "directory-$instance-*.tar.gz" | sort | head -n "-$keep" | xargs -r -d '\n' rm -f --
+echo "Backup $folder/$name.tar.gz"
