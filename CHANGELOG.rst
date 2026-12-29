@@ -4,6 +4,18 @@ lemchenet.identity Release Notes
 
 .. contents:: Topics
 
+v0.1.1
+======
+
+Bugfixes
+--------
+
+- directory_server_install role - start a stopped instance before reading its settings. The role failed there.
+- directory_server_install, directory_server_replication_configure, directory_server_uninstall roles - report in check mode what would change. The tasks were skipped, so it looked as if nothing would.
+- directory_server_replication_configure role - fail with a clear message when the instance does not run.
+- directory_server_replication_configure role - work in check mode before the instance exists, and with ``check_mode`` on the role.
+- openssl_root_ca_install role - work in check mode on a new host, and when the certificate is gone.
+
 v0.1.0
 ======
 

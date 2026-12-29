@@ -14,6 +14,13 @@
         quiet: true
       no_log: true
 
+    # Check mode skips this task. ansible_check_mode only knows about --check, and not about check_mode on the role.
+    - name: Find out if this is check mode
+      ansible.builtin.command:
+        argv: ["true"]
+      register: openssl_root_ca_install_mode
+      changed_when: false
+
     - name: Install the packages
       ansible.builtin.apt:
         name:
@@ -56,6 +63,13 @@
           Put the key back, or move the certificate away to start a new CA.
         quiet: true
 
+    # The packages and folders that the next steps need may not be there.
+    - name: Say what check mode cannot show without a key
+      ansible.builtin.debug:
+        msg: The key, the certificate and the revocation list would be created.
+      changed_when: true
+      when: openssl_root_ca_install_mode is skipped and not openssl_root_ca_install_old_key.stat.exists
+
     # no_log hides the reason of a failure, so the next task shows it. The module keeps the password out of it.
     - name: Create the key, or check the password of the existing one
       community.crypto.openssl_privatekey:
@@ -73,6 +87,7 @@
       no_log: true
       register: openssl_root_ca_install_key_result
       failed_when: false
+      when: openssl_root_ca_install_mode is not skipped or openssl_root_ca_install_old_key.stat.exists
 
     - name: Stop if the key cannot be used
       ansible.builtin.assert:
@@ -82,7 +97,7 @@
           openssl_root_ca_install_key_size. The module said: {{ openssl_root_ca_install_key_result.msg | default('') }}
         quiet: true
 
-    # In check mode there is no key yet on the first run, and nothing after this can be predicted.
+    # In check mode there is no key yet on the first run.
     - name: Look for the key again
       ansible.builtin.stat:
         path: "{{ openssl_root_ca_install_key }}"
@@ -149,7 +164,8 @@
             owner: root
             group: root
             mode: "0644"
-          when: openssl_root_ca_install_trust
+          # Check mode has no content for a certificate that is not there yet.
+          when: openssl_root_ca_install_trust and openssl_root_ca_install_certificate_result.certificate | default('', true) | length > 0
           notify: Update the trusted certificates with the root CA
 
         - name: Look for an existing revocation list
