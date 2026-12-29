@@ -16,7 +16,7 @@ Roles and filters for directories, domains and certificate authorities
 collections:
   - name: git+https://github.com/LemcheNET-Ansible/lemchenet.identity.git
     type: git
-    version: v0.1.1  # a release tag
+    version: v0.2.0  # a release tag
 ```
 
 ```bash
@@ -136,7 +136,7 @@ never contain a value.
 
 ## Status
 
-Version 0.1.1 has everything in the tables above.
+Version 0.2.0 has everything in the tables above.
 
 Every role works with `--check`, also on a new host. Two things it cannot show: what follows the
 installation of a server that is not there yet, and whether the agreements between servers are right.
@@ -147,7 +147,11 @@ container, exports it again, and compares it with `from_ldif`. For `openssl_root
 OpenSSL check the CA and a revoked certificate, and checks that a wrong password, a missing key or
 another name leave the files as they are. For the directory server it uses an LDAP client, renews a
 certificate, replicates between two instances in both directions, and builds a lost server again from
-its partner. By hand, every role also ran in check mode, on a new host and on a finished one. No real CA or directory has used the roles yet, and the two instances shared one host.
+its partner. It also deletes an entry on one of two servers and gets it back from a backup.
+
+By hand, every role except `directory_server_backup_configure` also ran in check mode, on a new host and on a finished
+one. The roles that install and replicate the directory server have run on two real hosts. No real CA has used the
+roles yet, and no real directory has used the backup.
 
 Not supported: LDIF that describes changes (`changetype`), and values that point to a file or URL.
 

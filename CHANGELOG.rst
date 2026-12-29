@@ -4,6 +4,14 @@ lemchenet.identity Release Notes
 
 .. contents:: Topics
 
+v0.2.0
+======
+
+Major Changes
+-------------
+
+- directory_server_backup_configure role - export the entries of an instance every night with a systemd timer. This role is new.
+
 v0.1.1
 ======
 

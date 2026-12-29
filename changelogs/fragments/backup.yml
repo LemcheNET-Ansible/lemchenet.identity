@@ -1,2 +1,0 @@
-major_changes:
-  - directory_server_backup_configure role - export the entries of an instance every night with a systemd timer. This role is new.
