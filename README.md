@@ -16,7 +16,7 @@ Roles and filters for directories, domains and certificate authorities
 collections:
   - name: git+https://github.com/LemcheNET-Ansible/lemchenet.identity.git
     type: git
-    version: v0.1.0  # a release tag
+    version: v0.1.1  # a release tag
 ```
 
 ```bash
@@ -107,15 +107,18 @@ never contain a value.
 
 ## Status
 
-Version 0.1.0 has everything in the tables above.
+Version 0.1.1 has everything in the tables above.
 
-Tested on 28 December 2026: `make test` with ansible-core 2.22.1 and the oldest supported version,
+Every role works with `--check`, also on a new host. Two things it cannot show: what follows the
+installation of a server that is not there yet, and whether the agreements between servers are right.
+
+Tested on 29 December 2026: `make test` with ansible-core 2.22.1 and the oldest supported version,
 2.20, and `make integration`, which loads the output of `to_ldif` into OpenLDAP in an Ubuntu 24.04
 container, exports it again, and compares it with `from_ldif`. For `openssl_root_ca_install` it lets
 OpenSSL check the CA and a revoked certificate, and checks that a wrong password, a missing key or
 another name leave the files as they are. For the directory server it uses an LDAP client, renews a
 certificate, replicates between two instances in both directions, and builds a lost server again from
-its partner. No real CA or directory has used the roles yet, and the two instances shared one host.
+its partner. By hand, every role also ran in check mode, on a new host and on a finished one. No real CA or directory has used the roles yet, and the two instances shared one host.
 
 Not supported: LDIF that describes changes (`changetype`), and values that point to a file or URL.
 

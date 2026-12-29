@@ -1,0 +1,76 @@
+---
+- name: List the replicated suffixes
+  ansible.builtin.command:
+    argv: [dsconf, -j, "{{ directory_server_replication_configure_instance_name }}", replication, list]
+  register: directory_server_replication_configure_suffixes
+  changed_when: false
+  check_mode: false
+
+- name: Enable replication
+  ansible.builtin.command:
+    argv:
+      - dsconf
+      - "{{ directory_server_replication_configure_instance_name }}"
+      - replication
+      - enable
+      - --suffix={{ directory_server_replication_configure_suffix }}
+      - --role=supplier
+      - --replica-id={{ directory_server_replication_configure_replica_id }}
+      - --bind-dn={{ directory_server_replication_configure_dn }}
+      - --bind-passwd-file=/dev/stdin
+    stdin: "{{ directory_server_replication_configure_password }}"
+    stdin_add_newline: false
+    # Always there. With it, check mode reports the change instead of skipping the task.
+    removes: "{{ directory_server_replication_configure_folder }}"
+  no_log: true
+  changed_when: true
+  when: >-
+    directory_server_replication_configure_suffix | lower
+    not in (directory_server_replication_configure_suffixes.stdout | from_json)['items'] | map('lower')
+
+- name: Read the replication of the suffix
+  ansible.builtin.command:
+    argv:
+      - dsconf
+      - -j
+      - "{{ directory_server_replication_configure_instance_name }}"
+      - replication
+      - get
+      - --suffix={{ directory_server_replication_configure_suffix }}
+  register: directory_server_replication_configure_replica
+  changed_when: false
+  when: directory_server_replication_configure_mode is not skipped
+
+- name: Check the number of this server
+  ansible.builtin.assert:
+    that: >-
+      (directory_server_replication_configure_replica.stdout | from_json).attrs.nsds5replicaid[0] | int
+      == directory_server_replication_configure_replica_id
+    fail_msg: This server already has another replica ID, which cannot change while it replicates.
+    quiet: true
+  when: directory_server_replication_configure_mode is not skipped
+
+# Each of these runs on all hosts of the play before the next one starts, so both sides are ready.
+- name: Create the agreements
+  ansible.builtin.include_tasks: agreement.yml
+  loop: "{{ directory_server_replication_configure_partners }}"
+  loop_control:
+    loop_var: directory_server_replication_configure_partner
+    label: "{{ directory_server_replication_configure_partner.host }}"
+  when: directory_server_replication_configure_mode is not skipped
+
+- name: Send the first data, if asked
+  ansible.builtin.include_tasks: initialize.yml
+  loop: "{{ directory_server_replication_configure_partners }}"
+  loop_control:
+    loop_var: directory_server_replication_configure_partner
+    label: "{{ directory_server_replication_configure_partner.host }}"
+  when: directory_server_replication_configure_mode is not skipped
+
+- name: Check the replication
+  ansible.builtin.include_tasks: check.yml
+  loop: "{{ directory_server_replication_configure_partners }}"
+  loop_control:
+    loop_var: directory_server_replication_configure_partner
+    label: "{{ directory_server_replication_configure_partner.host }}"
+  when: directory_server_replication_configure_mode is not skipped

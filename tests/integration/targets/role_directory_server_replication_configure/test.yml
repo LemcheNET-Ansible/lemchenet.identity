@@ -31,6 +31,17 @@
       args:
         creates: /root/replication/server.crt
 
+- name: Replicate in check mode before there are servers
+  hosts: servers
+  gather_facts: false
+  vars_files: vars.yml
+  tasks: &check
+    - name: Apply the role in check mode
+      ansible.builtin.include_role:
+        name: lemchenet.identity.directory_server_replication_configure
+        apply:
+          check_mode: true
+
 - name: Install the servers, one at a time because they share a host
   hosts: servers
   gather_facts: false
@@ -41,11 +52,26 @@
       ansible.builtin.include_role:
         name: lemchenet.identity.directory_server_install
 
+- name: Replicate in check mode before anything replicates
+  hosts: servers
+  gather_facts: false
+  vars_files: vars.yml
+  tasks: *check
+
 - name: Replicate
   hosts: servers
   gather_facts: false
   vars_files: vars.yml
   tasks:
+    - name: Read the replicated suffixes
+      ansible.builtin.command: dsconf {{ inventory_hostname }} replication list
+      register: suffixes
+      changed_when: false
+
+    - name: Check that check mode did not enable replication
+      ansible.builtin.assert:
+        that: "'There are no replicated suffixes' in suffixes.stdout"
+
     - name: Create an entry that exists only on this server
       ansible.builtin.include_tasks: &entry entry.yml
       vars:
@@ -203,6 +229,12 @@
     - name: Check that both have all data
       ansible.builtin.assert:
         that: entries == ['from-one', 'from-two', 'only-one']
+
+- name: Replicate in check mode when it already works
+  hosts: servers
+  gather_facts: false
+  vars_files: vars.yml
+  tasks: *check
 
 - name: Clean up
   hosts: servers

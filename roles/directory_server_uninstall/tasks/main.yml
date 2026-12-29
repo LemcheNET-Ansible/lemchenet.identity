@@ -10,6 +10,8 @@
     - name: Remove the instance
       ansible.builtin.command:
         argv: [dsctl, "{{ directory_server_uninstall_instance_name }}", remove, --do-it]
+        # With it, check mode reports the change instead of skipping the task.
+        removes: "{{ directory_server_uninstall_instance.stat.path }}"
       changed_when: true
       when: directory_server_uninstall_instance.stat.exists
 

@@ -4,6 +4,21 @@
     name: [ldap-utils, openssl]
     update_cache: true
 
+- name: Apply the role in check mode on a host without a server
+  ansible.builtin.include_role:
+    name: lemchenet.identity.directory_server_install
+    apply:
+      check_mode: true
+
+- name: Look for the instance
+  ansible.builtin.stat:
+    path: /etc/dirsrv/slapd-test
+  register: role_ds_check
+
+- name: Check that check mode did not create it
+  ansible.builtin.assert:
+    that: not role_ds_check.stat.exists
+
 - name: Install the server with its defaults
   ansible.builtin.include_role:
     name: lemchenet.identity.directory_server_install
@@ -94,6 +109,24 @@
   ansible.builtin.assert:
     that: role_ds_state == role_ds_first
 
+- name: Apply other settings in check mode
+  ansible.builtin.include_role:
+    name: lemchenet.identity.directory_server_install
+    apply:
+      check_mode: true
+  vars:
+    directory_server_install_settings:
+      nsslapd-sizelimit: 99
+
+- name: Read what the instance uses
+  ansible.builtin.include_tasks: *state
+
+- name: Check that check mode reported the change and did not make it
+  ansible.builtin.assert:
+    that:
+      - directory_server_install_replace is changed
+      - role_ds_state == role_ds_first
+
 - name: Renew the certificate and correct the CA
   ansible.builtin.shell: cd /root/tls && cp ca2.crt ca.crt && cp server2.crt server.crt && cp server2.key server.key
   changed_when: true
@@ -121,6 +154,41 @@
       - role_ds_state.ca == role_ds_state.ca2
       - role_ds_state.started != role_ds_first.started
       - "'Verify return code: 0 (ok)' in role_ds_tls.stdout"
+
+- name: Stop the server
+  ansible.builtin.systemd_service:
+    name: dirsrv@test
+    state: stopped
+
+- name: Apply the role in check mode to the stopped server
+  ansible.builtin.include_role:
+    name: lemchenet.identity.directory_server_install
+    apply:
+      check_mode: true
+  vars: *tls
+
+- name: Look if the server runs
+  ansible.builtin.command: &active pgrep -x ns-slapd
+  register: role_ds_stopped
+  changed_when: false
+  failed_when: false
+
+- name: Apply the role to the stopped server
+  ansible.builtin.include_role:
+    name: lemchenet.identity.directory_server_install
+  vars: *tls
+
+- name: Look again
+  ansible.builtin.command: *active
+  register: role_ds_started
+  changed_when: false
+  failed_when: false
+
+- name: Check that only the second one started it
+  ansible.builtin.assert:
+    that:
+      - role_ds_stopped.rc == 1
+      - role_ds_started.rc == 0
 
 - name: Remove the server, for the next test
   ansible.builtin.include_role:

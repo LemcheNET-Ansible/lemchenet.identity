@@ -1,15 +1,14 @@
 ---
 # openssl is the judge of what the role creates.
-- name: Install what check mode and the test need
+- name: Install what check mode needs, which every Ubuntu server has
   ansible.builtin.apt:
-    name: [ca-certificates, openssl, python3-cryptography]
+    name: python3-apt
     update_cache: true
 
-- name: Create the folder that check mode cannot create
-  ansible.builtin.file:
-    path: "{{ role_root_ca_dir }}/private"
-    state: directory
-    mode: "0755"
+- name: Remove what a new host does not have
+  ansible.builtin.apt:
+    name: python3-cryptography
+    state: absent
 
 - name: Apply the role in check mode
   ansible.builtin.include_role:
@@ -17,15 +16,18 @@
     apply:
       check_mode: true
 
-- name: Look for files that check mode created
-  ansible.builtin.find:
-    paths: "{{ role_root_ca_dir }}"
-    recurse: true
+- name: Look for the folder
+  ansible.builtin.stat:
+    path: "{{ role_root_ca_dir }}"
   register: role_root_ca_check
 
-- name: Check that there are none
+- name: Check that check mode did not create it
   ansible.builtin.assert:
-    that: role_root_ca_check.matched == 0
+    that: not role_root_ca_check.stat.exists
+
+- name: Install what the test needs
+  ansible.builtin.apt:
+    name: [ca-certificates, openssl]
 
 - name: Create the CA
   ansible.builtin.include_role:

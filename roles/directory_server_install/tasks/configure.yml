@@ -47,6 +47,8 @@
               - import-server-key-cert
               - "{{ directory_server_install_tls_certificate }}"
               - "{{ directory_server_install_tls_private_key }}"
+            # Always there. With it, check mode reports the change instead of skipping the task.
+            removes: "{{ directory_server_install_folder }}"
           register: directory_server_install_certificate_import
           changed_when: true
           when: >-
@@ -54,16 +56,33 @@
             | map('regex_replace', '\s', '') | first
             not in directory_server_install_certificate_used.stdout | regex_replace('\s', '')
 
+    # The settings can only be read from a server that runs.
+    - name: Start the instance, also after a reboot
+      ansible.builtin.systemd_service:
+        name: "dirsrv@{{ directory_server_install_instance_name }}"
+        state: started
+        enabled: true
+
+    - name: Look if the instance runs, because check mode does not start it
+      ansible.builtin.command:
+        argv: [systemctl, is-active, "dirsrv@{{ directory_server_install_instance_name }}"]
+      register: directory_server_install_active
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
     - name: Read the settings
       ansible.builtin.command:
         argv: "{{ ['dsconf', '-j', directory_server_install_instance_name, 'config', 'get'] + directory_server_install_wanted.keys() | list }}"
       register: directory_server_install_current
       changed_when: false
       check_mode: false
+      when: directory_server_install_active.rc == 0
 
     - name: Change the settings that differ
       ansible.builtin.command:
         argv: "{{ ['dsconf', directory_server_install_instance_name, 'config', 'replace'] + directory_server_install_changes }}"
+        removes: "{{ directory_server_install_folder }}"
       vars:
         directory_server_install_attributes: "{{ (directory_server_install_current.stdout | from_json).attrs }}"
         directory_server_install_changes: >-
@@ -72,7 +91,9 @@
                           | zip(directory_server_install_attributes.values() | map('join', ',')) | map('join', '=')) }}
       register: directory_server_install_replace
       changed_when: true
-      when: directory_server_install_changes | length > 0
+      when:
+        - directory_server_install_active.rc == 0
+        - directory_server_install_changes | length > 0
 
     # Not a handler: replication, which often follows in the same play, needs the new certificate.
     - name: Restart the instance
@@ -88,9 +109,3 @@
     - name: Forget that a CA certificate was imported
       ansible.builtin.set_fact:
         directory_server_install_ca_imported: false
-
-    - name: Start the instance, also after a reboot
-      ansible.builtin.systemd_service:
-        name: "dirsrv@{{ directory_server_install_instance_name }}"
-        state: started
-        enabled: true
