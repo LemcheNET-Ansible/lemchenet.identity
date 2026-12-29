@@ -16,9 +16,13 @@ Only the latest release gets fixes.
 ## Verifying a release
 
 Releases come only from the `Release` workflow on `main`. `SHA256SUMS` in each release lists the
-checksums. Releases made while the repository is public also have a build provenance attestation:
+checksums. Releases after 0.2.0 also have signed build provenance, which shows that the file was
+built by that workflow. Older ones have none, because the repository was private then:
 
 ```bash
 gh release download <tag> --repo LemcheNET-Ansible/lemchenet.identity --pattern '*.tar.gz'
 gh attestation verify lemchenet-identity-*.tar.gz --repo LemcheNET-Ansible/lemchenet.identity
 ```
+
+The provenance is also attached to the release, as `lemchenet-identity-<version>.tar.gz.intoto.jsonl`.
+To check against that file, add `--bundle` and its name to the second command.
